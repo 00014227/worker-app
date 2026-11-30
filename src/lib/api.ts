@@ -1036,6 +1036,8 @@ export interface TelegramAccountRow {
   /** tenders — запрос ставок; receivables — только сообщения должникам. */
   purpose: TelegramAccountPurpose;
   createdAt: string;
+  /** С чем аккаунт связан в запросе ставок — по этому видно, можно ли отдать его дебиторке. */
+  links: { suppliers: number; openInvites: number; recentDebtMessages: number };
 }
 
 export type TelegramAccountPurpose = 'tenders' | 'receivables';
@@ -2100,6 +2102,15 @@ export const tenderApi = {
       return req<TelegramAccountRow>('/worker/telegram-accounts', {
         method: 'POST',
         body: JSON.stringify(input),
+      });
+    },
+    setPurpose(
+      id: string,
+      purpose: TelegramAccountPurpose,
+    ): Promise<{ id: string; purpose: TelegramAccountPurpose }> {
+      return req(`/worker/telegram-accounts/${id}/purpose`, {
+        method: 'PATCH',
+        body: JSON.stringify({ purpose }),
       });
     },
     sendCode(id: string): Promise<{ ok: boolean }> {

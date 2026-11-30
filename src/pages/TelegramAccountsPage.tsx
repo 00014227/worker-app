@@ -17,6 +17,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
+import {
+  AccountPurposeSwitch,
+  PURPOSE_LABELS,
+} from '@/components/AccountPurposeSwitch';
 
 const STATUS: Record<
   TelegramAccountRow['status'],
@@ -105,12 +109,6 @@ export default function TelegramAccountsPage() {
     </div>
   );
 }
-
-/** Назначение аккаунта: запрос ставок и дебиторка не делят аккаунты (решение 30.11). */
-const PURPOSE_LABELS: Record<TelegramAccountPurpose, string> = {
-  tenders: 'Запрос ставок',
-  receivables: 'Дебиторка',
-};
 
 function AddAccount({ onDone }: { onDone: () => void }) {
   const [form, setForm] = useState({
@@ -321,6 +319,8 @@ function AccountRow({
             )}
           </div>
         </div>
+
+        <AccountPurposeSwitch account={account} onChange={onChange} />
 
         {account.status === 'cooldown' && account.floodWaitUntil && (
           <div className="text-xs text-amber-600">
