@@ -780,6 +780,8 @@ export interface EmployeeAdminRow {
   bitrixWebhookMasked: string | null;
   /** Слать ли ежедневный Excel по активным перевозкам этого сотрудника. */
   reportsEnabled: boolean;
+  /** Правит почту и Telegram клиентов в дебиторке (админы и юристы — и так). */
+  canEditDebtContacts: boolean;
   /** Рабочий ящик для писем подрядчикам. `null` — не привязан. */
   mailbox: EmployeeMailbox | null;
 }
@@ -1046,6 +1048,7 @@ export const employeeApi = {
       bitrixWebhookUrl?: string;
       departmentId?: string;
       reportsEnabled?: boolean;
+      canEditDebtContacts?: boolean;
     },
   ): Promise<EmployeeAdminRow> {
     return req<EmployeeAdminRow>(`/worker/admin/employees/${id}`, {
@@ -1599,6 +1602,19 @@ export interface DunningRunResult {
   }[];
 }
 
+/** Почта или Telegram клиента для писем о долге — ведутся у нас, а не в 1С. */
+export type DebtContactKind = 'email' | 'telegram';
+export interface DebtContact {
+  id: string;
+  kind: DebtContactKind;
+  /** Почта — в нижнем регистре; Telegram — «@username» или «+998901234567». */
+  value: string;
+  /** 1c — перенесён из 1С один раз, manual — внесли вручную. */
+  source: '1c' | 'manual';
+  createdBy: string | null;
+  createdAt: string;
+}
+
 /** Прогон по кнопке идёт на сервере в фоне (около минуты): статус опрашиваем. */
 export type DunningRunState =
   | { status: 'idle' }
@@ -1634,8 +1650,24 @@ export const receivablesApi = {
     letters: DebtorLetter[];
     deferrals: DebtorDeferral[];
     stops: DebtorStop[];
+    contacts: DebtContact[];
+    /** Может ли текущий сотрудник править контакты: админ, юрист или назначенный. */
+    canEditContacts: boolean;
   }> {
     return req(`/worker/receivables/${customerId}`);
+  },
+  /** Добавить почту или Telegram клиента; в ответе — все его контакты. */
+  addContact(
+    customerId: string,
+    input: { kind: DebtContactKind; value: string },
+  ): Promise<DebtContact[]> {
+    return req(`/worker/receivables/${customerId}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  removeContact(id: string): Promise<{ id: string }> {
+    return req(`/worker/receivables/contacts/${id}`, { method: 'DELETE' });
   },
   defer(
     customerId: string,
