@@ -2107,10 +2107,11 @@ export const tenderApi = {
     setPurpose(
       id: string,
       purpose: TelegramAccountPurpose,
+      force = false,
     ): Promise<{ id: string; purpose: TelegramAccountPurpose }> {
       return req(`/worker/telegram-accounts/${id}/purpose`, {
         method: 'PATCH',
-        body: JSON.stringify({ purpose }),
+        body: JSON.stringify({ purpose, force }),
       });
     },
     sendCode(id: string): Promise<{ ok: boolean }> {
