@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Loader2, Mail, Send, X } from 'lucide-react';
 import {
   receivablesApi,
+  type DebtChannels,
   type DebtContact,
   type DebtContactKind,
 } from '@/lib/api';
@@ -12,7 +13,9 @@ import { Notice, Panel, SectionTitle, buttonClass } from './receivables-ui';
 /**
  * Куда писать клиенту о долге: почта и Telegram ведутся здесь, а не в 1С (правка
  * пользователей 30.11). Корректные адреса из 1С перенесены один раз, дальше их правят
- * админы, юристы и назначенные сотрудники. Нет почты — письма о долге нет.
+ * админы, юристы и назначенные сотрудники. Каналы включаются здесь же: выключенный не
+ * используется, даже если контакт есть. Telegram — письма 1–4 коротким сообщением; письмо 5
+ * в Telegram не идёт (только черновик в Didox).
  */
 
 const KIND_LABELS: Record<DebtContactKind, string> = {
@@ -33,11 +36,13 @@ function contactOrigin(contact: DebtContact): string {
 export function ContactsSection({
   customerId,
   contacts,
+  channels,
   canEdit,
   onChanged,
 }: {
   customerId: string;
   contacts: DebtContact[];
+  channels: DebtChannels;
   canEdit: boolean;
   onChanged: () => void;
 }) {
@@ -45,7 +50,24 @@ export function ContactsSection({
   const [value, setValue] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hasEmail = contacts.some((contact) => contact.kind === 'email');
+  const hasKind = (contactKind: DebtContactKind) =>
+    contacts.some((contact) => contact.kind === contactKind);
+  // Писать есть куда, если включён хоть один канал, где есть контакт.
+  const canReach =
+    (channels.email && hasKind('email')) ||
+    (channels.telegram && hasKind('telegram'));
+
+  const handleChannelClick = async (channel: DebtContactKind) => {
+    setError(null);
+    try {
+      await receivablesApi.setChannels(customerId, {
+        [channel]: !channels[channel],
+      });
+      onChanged();
+    } catch (saveError) {
+      setError((saveError as Error).message);
+    }
+  };
 
   const handleAddClick = async () => {
     setIsSaving(true);
@@ -83,12 +105,36 @@ export function ContactsSection({
     <section className="space-y-2.5">
       <SectionTitle>Контакты для рассылки</SectionTitle>
 
-      {!hasEmail && (
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="text-muted-foreground">Слать:</span>
+        {(Object.keys(KIND_LABELS) as DebtContactKind[]).map((channel) => (
+          <button
+            type="button"
+            key={channel}
+            onClick={() => handleChannelClick(channel)}
+            disabled={!canEdit}
+            aria-pressed={channels[channel]}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 disabled:cursor-default ${channels[channel] ? 'bg-primary text-primary-foreground' : 'bg-[#E8ECF3] text-slate-500 line-through'}`}
+          >
+            {channel === 'email' ? <Mail size={14} /> : <Send size={14} />}
+            {KIND_LABELS[channel]}
+          </button>
+        ))}
+        {channels.telegram && (
+          <span className="text-[12px] text-muted-foreground">
+            Telegram — письма 1–4 коротким сообщением, не больше 20 в день на
+            всех
+          </span>
+        )}
+      </div>
+
+      {!canReach && (
         <Notice tone="red">
-          Нет почты — письма о долге этому клиенту не уходят.
+          Писать некуда — нет почты или Telegram во включённых каналах, письма о
+          долге не уходят.
           {canEdit
-            ? ' Добавьте адрес ниже.'
-            : ' Добавить может юрист или админ.'}
+            ? ' Добавьте контакт или включите канал.'
+            : ' Исправить может юрист или админ.'}
         </Notice>
       )}
 

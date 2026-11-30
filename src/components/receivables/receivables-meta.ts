@@ -2,6 +2,7 @@ import type {
   DebtLetterStatus,
   DebtMailMode,
   DebtStopReason,
+  DebtTelegramStatus,
   DebtorDocument,
   DidoxActStatus,
   MoneyByCurrency,
@@ -33,6 +34,19 @@ export const LETTER_STATUS: Record<
   sent: { label: 'Отправлено', tone: 'green' },
   error: { label: 'Ошибка отправки', tone: 'red' },
   cancelled: { label: 'Отменено', tone: 'neutral' },
+  skipped: { label: 'Почтой не отправлялось', tone: 'neutral' },
+};
+
+export const TELEGRAM_STATUS: Record<
+  DebtTelegramStatus,
+  { label: string; tone: Tone }
+> = {
+  dry_run: { label: 'только в журнале', tone: 'neutral' },
+  queued: { label: 'ждёт отправки', tone: 'blue' },
+  sending: { label: 'отправляется', tone: 'blue' },
+  sent: { label: 'ушло', tone: 'green' },
+  error: { label: 'не ушло', tone: 'red' },
+  cancelled: { label: 'отменено', tone: 'neutral' },
 };
 
 export const MAIL_MODE: Record<
@@ -65,7 +79,7 @@ export const RUN_DESTINATION: Record<DebtMailMode, string> = {
 
 /** Почему письмо не ушло — для итога прогона. */
 export const STOP_REASON_LABELS: Record<DebtStopReason, string> = {
-  no_email: 'нет email',
+  no_email: 'некуда писать — укажите почту или способ отправки',
   dispute: 'спор по сумме',
   claim: 'претензия направлена',
   no_term: 'в 1С нет срока или даты АВР',

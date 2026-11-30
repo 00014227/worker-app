@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Send } from 'lucide-react';
 import {
   receivablesApi,
   STOP_KIND_LABELS,
   type DebtMailMode,
+  type DebtChannels,
   type DebtContact,
   type DebtStage,
   type DebtorDeferral,
@@ -17,6 +18,7 @@ import { cn } from '@/lib/utils';
 import {
   LETTER_STATUS,
   MAIL_MODE,
+  TELEGRAM_STATUS,
   didoxBadge,
   formatDate,
   formatDateTime,
@@ -39,12 +41,13 @@ interface DebtorDetails {
   stops: DebtorStop[];
   contacts: DebtContact[];
   canEditContacts: boolean;
+  channels: DebtChannels;
 }
 
 /** Почему клиенту ещё не писали и когда напишем — вместо пустого «писем нет». */
 function noLettersReason(row: DebtorRow): string {
-  if (!row.email)
-    return 'Писем не было: у клиента нет почты в «Контактах для рассылки».';
+  if (!row.canReach)
+    return 'Писем не было: некуда писать — укажите почту или включите Telegram в «Контактах для рассылки».';
   if (row.stops.length)
     return `Писем нет: ${row.stops.map((kind) => STOP_KIND_LABELS[kind].toLowerCase()).join(', ')}.`;
   if (!row.nextLetter) return 'Писем этому клиенту ещё не было.';
@@ -111,9 +114,13 @@ export function DebtorPanel({
     onChanged();
   };
 
-  const subtitle = row.email ?? (
+  const reachableBy = [row.email, ...row.telegram].filter(Boolean).join(', ');
+  const subtitle = row.canReach ? (
+    reachableBy
+  ) : (
     <span className="text-red-700">
-      Нет почты — укажите её в «Контактах для рассылки» ниже
+      Некуда писать — укажите почту или способ отправки в «Контактах для
+      рассылки» ниже
     </span>
   );
 
@@ -132,6 +139,7 @@ export function DebtorPanel({
           <ContactsSection
             customerId={row.customerId}
             contacts={details.contacts}
+            channels={details.channels}
             canEdit={details.canEditContacts}
             onChanged={handleChanged}
           />
@@ -325,9 +333,11 @@ function LetterCard({
 
       <div className="text-[12px] text-muted-foreground">
         {formatDateTime(letter.createdAt)} · просрочка {letter.daysOverdue} дн.
-        · кому {letter.toAddr}
-        {letter.ccAddr && `, копия ${letter.ccAddr}`}
-        {letter.replyToAddr && `, ответ клиента — ${letter.replyToAddr}`}
+        {letter.toAddr && ` · кому ${letter.toAddr}`}
+        {letter.toAddr && letter.ccAddr && `, копия ${letter.ccAddr}`}
+        {letter.toAddr &&
+          letter.replyToAddr &&
+          `, ответ клиента — ${letter.replyToAddr}`}
         {letter.mode !== currentMode &&
           ` · ${MAIL_MODE[letter.mode].label.toLowerCase()}`}
       </div>
@@ -339,6 +349,24 @@ function LetterCard({
       {letter.error && (
         <div className="text-[13px] text-red-700">{letter.error}</div>
       )}
+      {letter.telegram.map((message) => (
+        <div
+          key={message.id}
+          className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground"
+        >
+          <Send size={13} />
+          Telegram {message.peer}:
+          <Pill tone={TELEGRAM_STATUS[message.status].tone}>
+            {TELEGRAM_STATUS[message.status].label}
+          </Pill>
+          {message.sentAt && formatDateTime(message.sentAt)}
+          {message.error && message.status !== 'sent' && (
+            <span className={message.status === 'error' ? 'text-red-700' : ''}>
+              {message.error}
+            </span>
+          )}
+        </div>
+      ))}
 
       <button
         type="button"
