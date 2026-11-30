@@ -32,14 +32,20 @@ export function AccountPurposeSwitch({
     account.purpose === 'receivables' ? 'tenders' : 'receivables';
   const { suppliers, openInvites, recentDebtMessages } = account.links;
 
+  // Подрядчики знают номер — переводим, только если админ подтвердил, что ответов не ждёт.
+  const isForced = target === 'receivables' && suppliers > 0;
+
   const handleSwitchClick = async () => {
     const warning =
       target === 'receivables'
         ? 'С него будут уходить сообщения о долгах, запрос ставок его больше не возьмёт.'
         : 'Дебиторка перестанет с него писать.';
+    const suppliersWarning = isForced
+      ? ` Номер знают подрядчики: ${suppliers}. Если они ответят, ответ попадёт в журнал дебиторки, а не в разбор ставок; закрепление за аккаунтом снимется.`
+      : '';
     if (
       !window.confirm(
-        `Перевести «${account.label}» в «${PURPOSE_LABELS[target]}»? ${warning}`,
+        `Перевести «${account.label}» в «${PURPOSE_LABELS[target]}»? ${warning}${suppliersWarning}`,
       )
     ) {
       return;
@@ -47,7 +53,7 @@ export function AccountPurposeSwitch({
     setIsSaving(true);
     setError(null);
     try {
-      await tenderApi.telegramAccounts.setPurpose(account.id, target);
+      await tenderApi.telegramAccounts.setPurpose(account.id, target, isForced);
       onChange();
     } catch (saveError) {
       setError((saveError as Error).message);
