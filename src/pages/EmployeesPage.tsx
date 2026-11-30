@@ -430,6 +430,9 @@ function EmployeePanel({
   const [isAdmin, setIsAdmin] = useState(employee.isAdmin);
   const [isLawyer, setIsLawyer] = useState(employee.isLawyer ?? false);
   const [reportsEnabled, setReportsEnabled] = useState(employee.reportsEnabled);
+  const [canEditDebtContacts, setCanEditDebtContacts] = useState(
+    employee.canEditDebtContacts ?? false,
+  );
 
   // ── Доступ ──
   const [login, setLogin] = useState(
@@ -452,6 +455,7 @@ function EmployeePanel({
     isAdmin !== employee.isAdmin ||
     isLawyer !== (employee.isLawyer ?? false) ||
     reportsEnabled !== employee.reportsEnabled ||
+    canEditDebtContacts !== (employee.canEditDebtContacts ?? false) ||
     webhook.trim() !== '';
 
   const copy = async () => {
@@ -502,6 +506,7 @@ function EmployeePanel({
         phone,
         departmentId,
         reportsEnabled,
+        canEditDebtContacts,
         // Свои админские права не трогаем — бэкенд их всё равно отклонит.
         ...(isSelf ? {} : { isAdmin }),
         isLawyer,
@@ -792,6 +797,17 @@ function EmployeePanel({
               className="w-4 h-4"
             />
             <span>Юрист — доступ к проверке контрагентов</span>
+          </label>
+
+          <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={canEditDebtContacts || isAdmin || isLawyer}
+              disabled={isAdmin || isLawyer}
+              onChange={(event) => setCanEditDebtContacts(event.target.checked)}
+              className="w-4 h-4"
+            />
+            <span>Дебиторка — правит почту и Telegram клиентов</span>
           </label>
           {isSelf && (
             <p className="text-xs text-muted-foreground -mt-1">

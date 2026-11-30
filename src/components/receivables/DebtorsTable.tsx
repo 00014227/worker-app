@@ -86,7 +86,7 @@ function DebtorTableRow({
   row: DebtorRow;
   onOpen: (row: DebtorRow) => void;
 }) {
-  const hasBadges = !row.email || row.stops.length > 0 || row.deferral;
+  const hasBadges = !row.canReach || row.stops.length > 0 || row.deferral;
   return (
     <tr
       className="cursor-pointer align-top transition-colors hover:bg-[#F7F9FC]"
@@ -111,9 +111,12 @@ function DebtorTableRow({
         </div>
         {hasBadges && (
           <div className="mt-1.5 flex flex-wrap gap-1">
-            {!row.email && (
-              <Pill tone="red" title="Письма не уходят, пока нет адреса">
-                <MailX size={12} /> нет email
+            {!row.canReach && (
+              <Pill
+                tone="red"
+                title="Письма не уходят: нет почты и Telegram или каналы выключены. Укажите в карточке клиента."
+              >
+                <MailX size={12} /> некуда писать
               </Pill>
             )}
             {row.stops.map((kind) => (

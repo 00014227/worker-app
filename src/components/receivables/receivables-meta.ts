@@ -2,6 +2,7 @@ import type {
   DebtLetterStatus,
   DebtMailMode,
   DebtStopReason,
+  DebtTelegramStatus,
   DebtorDocument,
   DidoxActStatus,
   MoneyByCurrency,
@@ -33,6 +34,19 @@ export const LETTER_STATUS: Record<
   sent: { label: 'Отправлено', tone: 'green' },
   error: { label: 'Ошибка отправки', tone: 'red' },
   cancelled: { label: 'Отменено', tone: 'neutral' },
+  skipped: { label: 'Почтой не отправлялось', tone: 'neutral' },
+};
+
+export const TELEGRAM_STATUS: Record<
+  DebtTelegramStatus,
+  { label: string; tone: Tone }
+> = {
+  dry_run: { label: 'только в журнале', tone: 'neutral' },
+  queued: { label: 'ждёт отправки', tone: 'blue' },
+  sending: { label: 'отправляется', tone: 'blue' },
+  sent: { label: 'ушло', tone: 'green' },
+  error: { label: 'не ушло', tone: 'red' },
+  cancelled: { label: 'отменено', tone: 'neutral' },
 };
 
 export const MAIL_MODE: Record<
@@ -65,13 +79,15 @@ export const RUN_DESTINATION: Record<DebtMailMode, string> = {
 
 /** Почему письмо не ушло — для итога прогона. */
 export const STOP_REASON_LABELS: Record<DebtStopReason, string> = {
-  no_email: 'нет email',
+  no_email: 'некуда писать — укажите почту или способ отправки',
   dispute: 'спор по сумме',
   claim: 'претензия направлена',
   no_term: 'в 1С нет срока или даты АВР',
   paused: 'рассылка на паузе',
   didox_rejected: 'клиент отказался подписать счёт-фактуру в Didox',
   no_invoice: 'нет счёта-фактуры в Didox',
+  invoice_not_sent: 'счёт-фактура ещё не выставлена в Didox',
+  invoice_unconfirmed: 'нужно указать счёт-фактуру к акту',
 };
 
 export const formatMoney = (money: MoneyByCurrency) =>
@@ -227,10 +243,16 @@ export function didoxBadge(
         hint: `счёт-фактуру к акту в Didox не нашли — ${noLetter}`,
         tone: 'red',
       };
+    case 'not_sent':
+      return {
+        label: 'С/ф ещё не выставлена',
+        hint: 'акт свежий, счёт-фактуру в Didox ещё не выставили — срок посчитаем, когда она появится; писем пока нет',
+        tone: 'amber',
+      };
     case 'unmatched':
       return {
-        label: 'С/ф не сопоставлена',
-        hint: `в Didox несколько похожих счетов-фактур, автоматически не связали — ${noLetter}`,
+        label: 'Нужно указать с/ф',
+        hint: 'сверка не смогла доказать, какой счёт-фактурой выставлен акт (суммы расходятся или одинаковы) — до подтверждения писем нет',
         tone: 'red',
       };
     case 'no_inn':
@@ -238,6 +260,13 @@ export function didoxBadge(
         label: 'Нет ИНН для Didox',
         hint: `в 1С у клиента нет верного ИНН, счёт-фактуру не найти — ${noLetter}`,
         tone: 'red',
+      };
+    default:
+      // Сервер новее страницы и прислал статус, которого она не знает, — не прячем молча.
+      return {
+        label: `Didox: ${status}`,
+        hint: 'статус Didox, неизвестный этой версии страницы — обновите страницу',
+        tone: 'neutral',
       };
   }
 }

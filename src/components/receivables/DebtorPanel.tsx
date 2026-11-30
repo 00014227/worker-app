@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Send } from 'lucide-react';
 import {
   receivablesApi,
   STOP_KIND_LABELS,
   type DebtMailMode,
+  type DebtChannels,
+  type DebtContact,
   type DebtStage,
   type DebtorDeferral,
   type DebtorDocument,
@@ -17,6 +18,7 @@ import { cn } from '@/lib/utils';
 import {
   LETTER_STATUS,
   MAIL_MODE,
+  TELEGRAM_STATUS,
   didoxBadge,
   formatDate,
   formatDateTime,
@@ -27,7 +29,9 @@ import {
   todayYmd,
 } from './receivables-meta';
 import { Drawer, Notice, Panel, Pill, SectionTitle } from './receivables-ui';
+import { ContactsSection } from './ContactsSection';
 import { DeferralSection } from './DeferralSection';
+import { DidoxLinkSection } from './DidoxLinkSection';
 import { StopSection } from './StopSection';
 
 interface DebtorDetails {
@@ -35,12 +39,15 @@ interface DebtorDetails {
   letters: DebtorLetter[];
   deferrals: DebtorDeferral[];
   stops: DebtorStop[];
+  contacts: DebtContact[];
+  canEditContacts: boolean;
+  channels: DebtChannels;
 }
 
 /** Почему клиенту ещё не писали и когда напишем — вместо пустого «писем нет». */
 function noLettersReason(row: DebtorRow): string {
-  if (!row.email)
-    return 'Писем не было: у клиента нет email — ни в карточке 1С, ни в «Клиенты».';
+  if (!row.canReach)
+    return 'Писем не было: некуда писать — укажите почту или включите Telegram в «Контактах для рассылки».';
   if (row.stops.length)
     return `Писем нет: ${row.stops.map((kind) => STOP_KIND_LABELS[kind].toLowerCase()).join(', ')}.`;
   if (!row.nextLetter) return 'Писем этому клиенту ещё не было.';
@@ -49,6 +56,27 @@ function noLettersReason(row: DebtorRow): string {
       ? 'при ближайшем прогоне'
       : formatDate(row.nextLetter.date);
   return `Писем этому клиенту ещё не было. Первое — «${row.nextLetter.title}», ${when}.`;
+}
+
+/**
+ * Акт так, как его знает клиент: номер и дата из Didox (правка пользователей 30.11).
+ * В Didox акт ещё не нашли — номер 1С с пометкой; почему — объясняет метка Didox ниже.
+ */
+function actTitle(document: DebtorDocument): string {
+  const date = document.didoxDate ?? document.docDate;
+  if (document.didoxNumber && date) {
+    return `АВР № ${document.didoxNumber} от ${formatDate(date)}`;
+  }
+  if (document.docDate) {
+    return `№ ${document.docNumber} от ${formatDate(document.docDate)} (номер 1С)`;
+  }
+  return 'Долг без акта в 1С';
+}
+
+/** Договор, как его видит клиент: из Didox, а пока акта там нет — из 1С. */
+function contractTitle(document: DebtorDocument): string | null {
+  const number = document.didoxContract ?? document.contractNumber;
+  return number && `договор № ${number}`;
 }
 
 export function DebtorPanel({
@@ -86,13 +114,13 @@ export function DebtorPanel({
     onChanged();
   };
 
-  const subtitle = row.email ?? (
+  const reachableBy = [row.email, ...row.telegram].filter(Boolean).join(', ');
+  const subtitle = row.canReach ? (
+    reachableBy
+  ) : (
     <span className="text-red-700">
-      Нет email — укажите почту в карточке клиента в 1С (подтянется утром) или в
-      разделе{' '}
-      <Link to="/customers" className="underline">
-        «Клиенты»
-      </Link>
+      Некуда писать — укажите почту или способ отправки в «Контактах для
+      рассылки» ниже
     </span>
   );
 
@@ -108,6 +136,14 @@ export function DebtorPanel({
         )
       ) : (
         <>
+          <ContactsSection
+            customerId={row.customerId}
+            contacts={details.contacts}
+            channels={details.channels}
+            canEdit={details.canEditContacts}
+            onChanged={handleChanged}
+          />
+
           <StopSection
             customerId={row.customerId}
             stops={details.stops}
@@ -126,7 +162,12 @@ export function DebtorPanel({
               Неоплаченные акты · {details.documents.length}
             </SectionTitle>
             {details.documents.map((document) => (
-              <ActCard key={document.id} document={document} />
+              <ActCard
+                key={document.id}
+                document={document}
+                canAct={canAct}
+                onChanged={handleChanged}
+              />
             ))}
           </section>
 
@@ -159,11 +200,20 @@ export function DebtorPanel({
 const DIDOX_BLOCKING: DidoxActStatus[] = [
   'rejected',
   'not_found',
+  'not_sent',
   'unmatched',
   'no_inn',
 ];
 
-function ActCard({ document }: { document: DebtorDocument }) {
+function ActCard({
+  document,
+  canAct,
+  onChanged,
+}: {
+  document: DebtorDocument;
+  canAct: boolean;
+  onChanged: () => void;
+}) {
   const didox = didoxBadge(document);
   const { dueDate, deadline, daysOverdue } = document;
   // Срока нет из-за Didox (отказ или нет счёта-фактуры) — причину уже объясняет метка выше.
@@ -177,14 +227,12 @@ function ActCard({ document }: { document: DebtorDocument }) {
     <Panel className="space-y-2.5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-semibold">
-            {document.docDate
-              ? `№ ${document.docNumber} от ${formatDate(document.docDate)}`
-              : 'Долг без акта в 1С'}
-          </div>
+          <div className="font-semibold">{actTitle(document)}</div>
           <div className="text-[12px] text-muted-foreground">
             {[
-              document.contractNumber && `договор ${document.contractNumber}`,
+              contractTitle(document),
+              // Номер 1С — для бухгалтерии: по нему акт ищут в 1С.
+              document.didoxNumber && `в 1С ${document.docNumber}`,
               document.organizationName,
               document.stagesDone.length > 0 &&
                 `письма: ${document.stagesDone.join(', ')}`,
@@ -216,12 +264,14 @@ function ActCard({ document }: { document: DebtorDocument }) {
         <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
           <Pill tone={didox.tone}>{didox.label}</Pill>
           {didox.hint && <span>{didox.hint}</span>}
-          {document.didoxNumber &&
-            document.didoxNumber !== document.docNumber && (
-              <span>№ в Didox {document.didoxNumber}</span>
-            )}
         </div>
       )}
+
+      <DidoxLinkSection
+        document={document}
+        canAct={canAct}
+        onChanged={onChanged}
+      />
 
       {hasTerm ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] bg-[#F4F6FA] px-3 py-2 text-[13px]">
@@ -283,9 +333,11 @@ function LetterCard({
 
       <div className="text-[12px] text-muted-foreground">
         {formatDateTime(letter.createdAt)} · просрочка {letter.daysOverdue} дн.
-        · кому {letter.toAddr}
-        {letter.ccAddr && `, копия ${letter.ccAddr}`}
-        {letter.replyToAddr && `, ответ клиента — ${letter.replyToAddr}`}
+        {letter.toAddr && ` · кому ${letter.toAddr}`}
+        {letter.toAddr && letter.ccAddr && `, копия ${letter.ccAddr}`}
+        {letter.toAddr &&
+          letter.replyToAddr &&
+          `, ответ клиента — ${letter.replyToAddr}`}
         {letter.mode !== currentMode &&
           ` · ${MAIL_MODE[letter.mode].label.toLowerCase()}`}
       </div>
@@ -297,6 +349,24 @@ function LetterCard({
       {letter.error && (
         <div className="text-[13px] text-red-700">{letter.error}</div>
       )}
+      {letter.telegram.map((message) => (
+        <div
+          key={message.id}
+          className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground"
+        >
+          <Send size={13} />
+          Telegram {message.peer}:
+          <Pill tone={TELEGRAM_STATUS[message.status].tone}>
+            {TELEGRAM_STATUS[message.status].label}
+          </Pill>
+          {message.sentAt && formatDateTime(message.sentAt)}
+          {message.error && message.status !== 'sent' && (
+            <span className={message.status === 'error' ? 'text-red-700' : ''}>
+              {message.error}
+            </span>
+          )}
+        </div>
+      ))}
 
       <button
         type="button"
