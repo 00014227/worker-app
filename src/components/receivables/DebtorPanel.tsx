@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import {
   receivablesApi,
   STOP_KIND_LABELS,
   type DebtMailMode,
+  type DebtContact,
   type DebtStage,
   type DebtorDeferral,
   type DebtorDocument,
@@ -27,6 +27,7 @@ import {
   todayYmd,
 } from './receivables-meta';
 import { Drawer, Notice, Panel, Pill, SectionTitle } from './receivables-ui';
+import { ContactsSection } from './ContactsSection';
 import { DeferralSection } from './DeferralSection';
 import { DidoxLinkSection } from './DidoxLinkSection';
 import { StopSection } from './StopSection';
@@ -36,12 +37,14 @@ interface DebtorDetails {
   letters: DebtorLetter[];
   deferrals: DebtorDeferral[];
   stops: DebtorStop[];
+  contacts: DebtContact[];
+  canEditContacts: boolean;
 }
 
 /** Почему клиенту ещё не писали и когда напишем — вместо пустого «писем нет». */
 function noLettersReason(row: DebtorRow): string {
   if (!row.email)
-    return 'Писем не было: у клиента нет email — ни в карточке 1С, ни в «Клиенты».';
+    return 'Писем не было: у клиента нет почты в «Контактах для рассылки».';
   if (row.stops.length)
     return `Писем нет: ${row.stops.map((kind) => STOP_KIND_LABELS[kind].toLowerCase()).join(', ')}.`;
   if (!row.nextLetter) return 'Писем этому клиенту ещё не было.';
@@ -110,11 +113,7 @@ export function DebtorPanel({
 
   const subtitle = row.email ?? (
     <span className="text-red-700">
-      Нет email — укажите почту в карточке клиента в 1С (подтянется утром) или в
-      разделе{' '}
-      <Link to="/customers" className="underline">
-        «Клиенты»
-      </Link>
+      Нет почты — укажите её в «Контактах для рассылки» ниже
     </span>
   );
 
@@ -130,6 +129,13 @@ export function DebtorPanel({
         )
       ) : (
         <>
+          <ContactsSection
+            customerId={row.customerId}
+            contacts={details.contacts}
+            canEdit={details.canEditContacts}
+            onChanged={handleChanged}
+          />
+
           <StopSection
             customerId={row.customerId}
             stops={details.stops}
