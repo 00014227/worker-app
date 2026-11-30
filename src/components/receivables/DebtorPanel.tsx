@@ -52,6 +52,27 @@ function noLettersReason(row: DebtorRow): string {
   return `Писем этому клиенту ещё не было. Первое — «${row.nextLetter.title}», ${when}.`;
 }
 
+/**
+ * Акт так, как его знает клиент: номер и дата из Didox (правка пользователей 30.11).
+ * В Didox акт ещё не нашли — номер 1С с пометкой; почему — объясняет метка Didox ниже.
+ */
+function actTitle(document: DebtorDocument): string {
+  const date = document.didoxDate ?? document.docDate;
+  if (document.didoxNumber && date) {
+    return `АВР № ${document.didoxNumber} от ${formatDate(date)}`;
+  }
+  if (document.docDate) {
+    return `№ ${document.docNumber} от ${formatDate(document.docDate)} (номер 1С)`;
+  }
+  return 'Долг без акта в 1С';
+}
+
+/** Договор, как его видит клиент: из Didox, а пока акта там нет — из 1С. */
+function contractTitle(document: DebtorDocument): string | null {
+  const number = document.didoxContract ?? document.contractNumber;
+  return number && `договор № ${number}`;
+}
+
 export function DebtorPanel({
   row,
   mode,
@@ -192,14 +213,12 @@ function ActCard({
     <Panel className="space-y-2.5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-semibold">
-            {document.docDate
-              ? `№ ${document.docNumber} от ${formatDate(document.docDate)}`
-              : 'Долг без акта в 1С'}
-          </div>
+          <div className="font-semibold">{actTitle(document)}</div>
           <div className="text-[12px] text-muted-foreground">
             {[
-              document.contractNumber && `договор ${document.contractNumber}`,
+              contractTitle(document),
+              // Номер 1С — для бухгалтерии: по нему акт ищут в 1С.
+              document.didoxNumber && `в 1С ${document.docNumber}`,
               document.organizationName,
               document.stagesDone.length > 0 &&
                 `письма: ${document.stagesDone.join(', ')}`,
@@ -231,10 +250,6 @@ function ActCard({
         <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
           <Pill tone={didox.tone}>{didox.label}</Pill>
           {didox.hint && <span>{didox.hint}</span>}
-          {document.didoxNumber &&
-            document.didoxNumber !== document.docNumber && (
-              <span>№ в Didox {document.didoxNumber}</span>
-            )}
         </div>
       )}
 

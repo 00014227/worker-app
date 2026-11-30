@@ -1466,6 +1466,10 @@ export interface DebtorDocument {
   didoxStatus: DidoxActStatus | null;
   /** Номер в Didox — свой, не как в 1С. */
   didoxNumber: string | null;
+  /** Дата акта в Didox, YYYY-MM-DD. */
+  didoxDate: string | null;
+  /** Договор, как в Didox: бывает записан иначе, чем в 1С. */
+  didoxContract: string | null;
   /** Когда акт отправили клиенту в Didox, YYYY-MM-DD. */
   didoxSentOn: string | null;
   /** Когда клиент подписал акт в Didox, YYYY-MM-DD. */
