@@ -8,7 +8,11 @@ import {
   Phone,
   Check,
 } from 'lucide-react';
-import { tenderApi, TelegramAccountRow } from '../lib/api';
+import {
+  tenderApi,
+  TelegramAccountRow,
+  type TelegramAccountPurpose,
+} from '../lib/api';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -102,6 +106,12 @@ export default function TelegramAccountsPage() {
   );
 }
 
+/** Назначение аккаунта: запрос ставок и дебиторка не делят аккаунты (решение 30.11). */
+const PURPOSE_LABELS: Record<TelegramAccountPurpose, string> = {
+  tenders: 'Запрос ставок',
+  receivables: 'Дебиторка',
+};
+
 function AddAccount({ onDone }: { onDone: () => void }) {
   const [form, setForm] = useState({
     label: '',
@@ -109,6 +119,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
     apiId: '',
     apiHash: '',
   });
+  const [purpose, setPurpose] = useState<TelegramAccountPurpose>('tenders');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,6 +132,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
         phone: form.phone.trim(),
         apiId: Number(form.apiId),
         apiHash: form.apiHash.trim(),
+        purpose,
       });
       onDone();
     } catch (e) {
@@ -169,6 +181,33 @@ function AddAccount({ onDone }: { onDone: () => void }) {
               placeholder="abcdef..."
             />
           </div>
+        </div>
+        <div className="space-y-1.5">
+          <Label>Для чего</Label>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(PURPOSE_LABELS) as TelegramAccountPurpose[]).map(
+              (option) => (
+                <button
+                  type="button"
+                  key={option}
+                  onClick={() => setPurpose(option)}
+                  aria-pressed={purpose === option}
+                  className={cn(
+                    'h-8 rounded-full px-3 text-sm',
+                    purpose === option
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted text-foreground hover:bg-muted/70',
+                  )}
+                >
+                  {PURPOSE_LABELS[option]}
+                </button>
+              ),
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Аккаунты не смешиваются: дебиторка пишет должникам только со своего
+            аккаунта, запрос ставок его не трогает.
+          </p>
         </div>
         <p className="text-xs text-muted-foreground">
           API ID / Hash получаются на my.telegram.org. После создания нажмите
@@ -243,6 +282,9 @@ function AccountRow({
             <span className="font-medium text-sm">{account.label}</span>
             <span className="text-xs text-muted-foreground">
               {account.phone}
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-xs bg-muted text-muted-foreground">
+              {PURPOSE_LABELS[account.purpose ?? 'tenders']}
             </span>
           </div>
           <div className="flex items-center gap-3">

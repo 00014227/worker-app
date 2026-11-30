@@ -1033,8 +1033,12 @@ export interface TelegramAccountRow {
   dailySentCount: number;
   lastSentAt: string | null;
   floodWaitUntil: string | null;
+  /** tenders — запрос ставок; receivables — только сообщения должникам. */
+  purpose: TelegramAccountPurpose;
   createdAt: string;
 }
+
+export type TelegramAccountPurpose = 'tenders' | 'receivables';
 
 /** Админ-раздел: сотрудники и их доступ. Требует прав администратора. */
 export const employeeApi = {
@@ -1395,7 +1399,9 @@ export type DebtLetterStatus =
   | 'sending'
   | 'sent'
   | 'error'
-  | 'cancelled';
+  | 'cancelled'
+  /** Почтой не отправлялось: канал выключен или адреса нет — ушёл только Telegram. */
+  | 'skipped';
 
 /** Сумма в одной валюте. Сумы и доллары не складываются — показываем рядом. */
 export interface MoneyByCurrency {
@@ -1408,7 +1414,12 @@ export interface DebtorRow {
   customerId: string;
   name: string;
   inn: string | null;
+  /** Почта для писем; null — адреса нет или канал «Почта» выключен. */
   email: string | null;
+  /** Telegram-контакты, куда уйдёт сообщение. */
+  telegram: string[];
+  /** Есть куда писать. Нет — письма не уходят, просим указать почту или способ отправки. */
+  canReach: boolean;
   /** По самому просроченному акту (с учётом отсрочки); null — просроченных нет. */
   daysOverdue: number | null;
   /** Самый поздний этап, чей день уже наступил по какому-нибудь акту. */
@@ -1594,6 +1605,27 @@ export interface DebtorLetter {
   sentAt: string | null;
   error: string | null;
   caseClosed: boolean;
+  /** Сообщения в Telegram вместе с этим письмом. */
+  telegram: DebtTelegramMessage[];
+}
+
+export type DebtTelegramStatus =
+  'dry_run' | 'queued' | 'sending' | 'sent' | 'error' | 'cancelled';
+
+export interface DebtTelegramMessage {
+  id: string;
+  /** «@username» или «+998…». */
+  peer: string;
+  status: DebtTelegramStatus;
+  error: string | null;
+  sentAt: string | null;
+  text: string;
+}
+
+/** Каналы писем о долге у клиента: выключенный не используется, даже если контакт есть. */
+export interface DebtChannels {
+  email: boolean;
+  telegram: boolean;
 }
 
 export interface DebtStage {
@@ -1692,8 +1724,18 @@ export const receivablesApi = {
     contacts: DebtContact[];
     /** Может ли текущий сотрудник править контакты: админ, юрист или назначенный. */
     canEditContacts: boolean;
+    channels: DebtChannels;
   }> {
     return req(`/worker/receivables/${customerId}`);
+  },
+  setChannels(
+    customerId: string,
+    input: Partial<DebtChannels>,
+  ): Promise<DebtChannels> {
+    return req(`/worker/receivables/${customerId}/channels`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
   },
   /** Добавить почту или Telegram клиента; в ответе — все его контакты. */
   addContact(
@@ -2053,6 +2095,7 @@ export const tenderApi = {
       phone: string;
       apiId: number;
       apiHash: string;
+      purpose: TelegramAccountPurpose;
     }) {
       return req<TelegramAccountRow>('/worker/telegram-accounts', {
         method: 'POST',
