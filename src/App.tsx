@@ -12,6 +12,8 @@ const NewShipmentPage = lazy(() => import('./pages/NewShipmentPage'));
 const ShipmentDetailPage = lazy(() => import('./pages/ShipmentDetailPage'));
 const EditShipmentPage = lazy(() => import('./pages/EditShipmentPage'));
 const RateRequestsPage = lazy(() => import('./pages/RateRequestsPage'));
+// Пилот CRM: скрытый раздел для админа, пункта меню нет — только прямая ссылка.
+const CrmPilotPage = lazy(() => import('./pages/CrmPilotPage'));
 const NewRateRequestPage = lazy(() => import('./pages/NewRateRequestPage'));
 const ContractorsPage = lazy(() => import('./pages/ContractorsPage'));
 const CustomersPage = lazy(() => import('./pages/CustomersPage'));
@@ -59,6 +61,7 @@ export default function App() {
             path="/rate-requests/:id"
             element={<RateRequestDetailPage />}
           />
+          <Route path="/crm-pilot" element={<CrmPilotPage />} />
           <Route path="/contractors" element={<ContractorsPage />} />
           <Route path="/customers" element={<CustomersPage />} />
           <Route path="/receivables" element={<ReceivablesPage />} />
