@@ -2,6 +2,7 @@ import type {
   DebtLetterStatus,
   DebtMailMode,
   DebtStopReason,
+  DebtTelegramStatus,
   DebtorDocument,
   DidoxActStatus,
   MoneyByCurrency,
@@ -33,6 +34,19 @@ export const LETTER_STATUS: Record<
   sent: { label: 'Отправлено', tone: 'green' },
   error: { label: 'Ошибка отправки', tone: 'red' },
   cancelled: { label: 'Отменено', tone: 'neutral' },
+  skipped: { label: 'Почтой не отправлялось', tone: 'neutral' },
+};
+
+export const TELEGRAM_STATUS: Record<
+  DebtTelegramStatus,
+  { label: string; tone: Tone }
+> = {
+  dry_run: { label: 'только в журнале', tone: 'neutral' },
+  queued: { label: 'ждёт отправки', tone: 'blue' },
+  sending: { label: 'отправляется', tone: 'blue' },
+  sent: { label: 'ушло', tone: 'green' },
+  error: { label: 'не ушло', tone: 'red' },
+  cancelled: { label: 'отменено', tone: 'neutral' },
 };
 
 export const MAIL_MODE: Record<
@@ -65,11 +79,15 @@ export const RUN_DESTINATION: Record<DebtMailMode, string> = {
 
 /** Почему письмо не ушло — для итога прогона. */
 export const STOP_REASON_LABELS: Record<DebtStopReason, string> = {
-  no_email: 'нет email',
+  no_email: 'некуда писать — укажите почту или способ отправки',
   dispute: 'спор по сумме',
   claim: 'претензия направлена',
   no_term: 'в 1С нет срока или даты АВР',
-  didox_rejected: 'клиент отказался подписать акт в Didox',
+  paused: 'рассылка на паузе',
+  didox_rejected: 'клиент отказался подписать счёт-фактуру в Didox',
+  no_invoice: 'нет счёта-фактуры в Didox',
+  invoice_not_sent: 'счёт-фактура ещё не выставлена в Didox',
+  invoice_unconfirmed: 'нужно указать счёт-фактуру к акту',
 };
 
 export const formatMoney = (money: MoneyByCurrency) =>
@@ -179,7 +197,7 @@ export function termLabel(document: DebtorDocument): string {
 }
 
 /**
- * Что с актом в Didox — одной меткой и пояснением. null — Didox не проверяли
+ * Что со счётом-фактурой в Didox — одной меткой и пояснением. null — Didox не проверяли
  * (не настроен): срок, как и раньше, от даты акта, метку не показываем.
  */
 export function didoxBadge(
@@ -188,24 +206,26 @@ export function didoxBadge(
   const status: DidoxActStatus | null = document.didoxStatus;
   if (!status) return null;
   const sent = document.didoxSentOn
-    ? `отправлен ${formatDate(document.didoxSentOn)}`
+    ? `отправлена ${formatDate(document.didoxSentOn)}`
     : '';
+  const noLetter =
+    'срок не считаем, письмом не отправляется, случай в ежедневном отчёте';
   switch (status) {
     case 'signed':
       return {
         label: document.acceptedOn
-          ? `Подписан ${formatShortDate(document.acceptedOn)}`
-          : 'Подписан',
+          ? `С/ф подписана ${formatShortDate(document.acceptedOn)}`
+          : 'С/ф подписана',
         hint: [sent, 'срок оплаты — от дня подписи'].filter(Boolean).join(', '),
         tone: 'green',
       };
     case 'pending':
       return {
-        label: 'Ждёт подписи',
+        label: 'С/ф ждёт подписи',
         hint: [
           sent,
           document.termStart &&
-            `не подпишет — считается принятым ${formatDate(document.termStart)}`,
+            `не подпишет — считается принятой ${formatDate(document.termStart)}`,
         ]
           .filter(Boolean)
           .join(', '),
@@ -213,21 +233,44 @@ export function didoxBadge(
       };
     case 'rejected':
       return {
-        label: 'Отказ в Didox',
-        hint: 'клиент отказался подписать — это спор: письмом не отправляется, случай в ежедневном отчёте',
+        label: 'Отказ по с/ф',
+        hint: 'клиент отказался подписать счёт-фактуру — это спор: письмом не отправляется, случай в ежедневном отчёте',
         tone: 'red',
       };
     case 'not_found':
       return {
-        label: 'Нет в Didox',
-        hint: 'акт не нашли в Didox — срок от даты акта',
-        tone: 'neutral',
+        label: 'Нет с/ф в Didox',
+        hint: `счёт-фактуру к акту в Didox не нашли — ${noLetter}`,
+        tone: 'red',
+      };
+    case 'not_sent':
+      return {
+        label: 'С/ф ещё не выставлена',
+        hint: 'акт свежий, счёт-фактуру в Didox ещё не выставили — срок посчитаем, когда она появится; писем пока нет',
+        tone: 'amber',
       };
     case 'unmatched':
       return {
-        label: 'Не сопоставлен',
-        hint: 'в Didox несколько похожих актов, автоматически не связали — срок от даты акта',
+        label: 'Нужно указать с/ф',
+        hint: 'сверка не смогла доказать, какой счёт-фактурой выставлен акт (суммы расходятся или одинаковы) — до подтверждения писем нет',
+        tone: 'red',
+      };
+    case 'no_inn':
+      return {
+        label: 'Нет ИНН для Didox',
+        hint: `в 1С у клиента нет верного ИНН, счёт-фактуру не найти — ${noLetter}`,
+        tone: 'red',
+      };
+    default:
+      // Сервер новее страницы и прислал статус, которого она не знает, — не прячем молча.
+      return {
+        label: `Didox: ${status}`,
+        hint: 'статус Didox, неизвестный этой версии страницы — обновите страницу',
         tone: 'neutral',
       };
   }
 }
+
+/** Пауза рассылки: «до 15.12.2026» или «бессрочно». */
+export const pauseLabel = (until: string | null) =>
+  until ? `до ${formatDate(until)}` : 'бессрочно';

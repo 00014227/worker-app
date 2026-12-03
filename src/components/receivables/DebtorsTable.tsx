@@ -86,7 +86,7 @@ function DebtorTableRow({
   row: DebtorRow;
   onOpen: (row: DebtorRow) => void;
 }) {
-  const hasBadges = !row.email || row.stops.length > 0 || row.deferral;
+  const hasBadges = !row.canReach || row.stops.length > 0 || row.deferral;
   return (
     <tr
       className="cursor-pointer align-top transition-colors hover:bg-[#F7F9FC]"
@@ -111,13 +111,20 @@ function DebtorTableRow({
         </div>
         {hasBadges && (
           <div className="mt-1.5 flex flex-wrap gap-1">
-            {!row.email && (
-              <Pill tone="red" title="Письма не уходят, пока нет адреса">
-                <MailX size={12} /> нет email
+            {!row.canReach && (
+              <Pill
+                tone="red"
+                title="Письма не уходят: нет почты и Telegram или каналы выключены. Укажите в карточке клиента."
+              >
+                <MailX size={12} /> некуда писать
               </Pill>
             )}
             {row.stops.map((kind) => (
-              <Pill key={kind} tone="red" title="Автоматических писем нет">
+              <Pill
+                key={kind}
+                tone={kind === 'pause' ? 'amber' : 'red'}
+                title="Автоматических писем нет"
+              >
                 <Ban size={12} /> {STOP_KIND_LABELS[kind].toLowerCase()}
               </Pill>
             ))}
@@ -153,6 +160,15 @@ function DebtorTableRow({
             title="В 1С нет акта или срока оплаты: срок не угадываем, письмом не отправляется"
           >
             без срока {formatMoneyList(row.undated)}
+          </div>
+        )}
+        {/* `?? []`: страница может выйти раньше сервера, у старого поля нет. */}
+        {(row.noInvoice ?? []).length > 0 && (
+          <div
+            className="text-[12px] text-red-700"
+            title="По этим актам нет счёта-фактуры в Didox или клиент отказался её подписать: письмом не отправляется, случай в ежедневном отчёте"
+          >
+            без с/ф в Didox {formatMoneyList(row.noInvoice ?? [])}
           </div>
         )}
       </td>

@@ -819,6 +819,8 @@ export interface EmployeeAdminRow {
   bitrixWebhookMasked: string | null;
   /** Слать ли ежедневный Excel по активным перевозкам этого сотрудника. */
   reportsEnabled: boolean;
+  /** Правит почту и Telegram клиентов в дебиторке (админы и юристы — и так). */
+  canEditDebtContacts: boolean;
   /** Рабочий ящик для писем подрядчикам. `null` — не привязан. */
   mailbox: EmployeeMailbox | null;
 }
@@ -1031,8 +1033,14 @@ export interface TelegramAccountRow {
   dailySentCount: number;
   lastSentAt: string | null;
   floodWaitUntil: string | null;
+  /** tenders — запрос ставок; receivables — только сообщения должникам. */
+  purpose: TelegramAccountPurpose;
   createdAt: string;
+  /** С чем аккаунт связан в запросе ставок — по этому видно, можно ли отдать его дебиторке. */
+  links: { suppliers: number; openInvites: number; recentDebtMessages: number };
 }
+
+export type TelegramAccountPurpose = 'tenders' | 'receivables';
 
 /** Админ-раздел: сотрудники и их доступ. Требует прав администратора. */
 export const employeeApi = {
@@ -1085,6 +1093,7 @@ export const employeeApi = {
       bitrixWebhookUrl?: string;
       departmentId?: string;
       reportsEnabled?: boolean;
+      canEditDebtContacts?: boolean;
     },
   ): Promise<EmployeeAdminRow> {
     return req<EmployeeAdminRow>(`/worker/admin/employees/${id}`, {
@@ -1392,7 +1401,9 @@ export type DebtLetterStatus =
   | 'sending'
   | 'sent'
   | 'error'
-  | 'cancelled';
+  | 'cancelled'
+  /** Почтой не отправлялось: канал выключен или адреса нет — ушёл только Telegram. */
+  | 'skipped';
 
 /** Сумма в одной валюте. Сумы и доллары не складываются — показываем рядом. */
 export interface MoneyByCurrency {
@@ -1405,7 +1416,12 @@ export interface DebtorRow {
   customerId: string;
   name: string;
   inn: string | null;
+  /** Почта для писем; null — адреса нет или канал «Почта» выключен. */
   email: string | null;
+  /** Telegram-контакты, куда уйдёт сообщение. */
+  telegram: string[];
+  /** Есть куда писать. Нет — письма не уходят, просим указать почту или способ отправки. */
+  canReach: boolean;
   /** По самому просроченному акту (с учётом отсрочки); null — просроченных нет. */
   daysOverdue: number | null;
   /** Самый поздний этап, чей день уже наступил по какому-нибудь акту. */
@@ -1414,6 +1430,8 @@ export interface DebtorRow {
   overdue: MoneyByCurrency[];
   /** Долг без срока: в 1С нет акта или срока оплаты — письмом не отправляется. */
   undated: MoneyByCurrency[];
+  /** Долг по актам без счёта-фактуры в Didox или с отказом — письмом не отправляется. */
+  noInvoice: MoneyByCurrency[];
   /** Наши юрлица, которым должен клиент; от каждого — своё письмо. */
   organizations: string[];
   lastLetter: {
@@ -1430,17 +1448,21 @@ export interface DebtorRow {
 }
 
 /** Стоп для писем клиенту. */
-export type DebtStopKind = 'dispute' | 'claim';
+/** Стоп для писем: спор, претензия или пауза рассылки (бессрочно или до даты). */
+export type DebtStopKind = 'dispute' | 'claim' | 'pause';
 
 export const STOP_KIND_LABELS: Record<DebtStopKind, string> = {
   dispute: 'Спор по сумме',
   claim: 'Претензия направлена',
+  pause: 'Пауза рассылки',
 };
 
 export interface DebtorStop {
   id: string;
   kind: DebtStopKind;
   comment: string | null;
+  /** Пауза — до какого дня включительно (YYYY-MM-DD); null — бессрочно. */
+  until: string | null;
   createdAt: string;
   createdBy: string | null;
   cancelledAt: string | null;
@@ -1499,12 +1521,55 @@ export interface DebtorDocument {
   didoxStatus: DidoxActStatus | null;
   /** Номер в Didox — свой, не как в 1С. */
   didoxNumber: string | null;
+  /** Дата акта в Didox, YYYY-MM-DD. */
+  didoxDate: string | null;
+  /** Договор, как в Didox: бывает записан иначе, чем в 1С. */
+  didoxContract: string | null;
   /** Когда акт отправили клиенту в Didox, YYYY-MM-DD. */
   didoxSentOn: string | null;
   /** Когда клиент подписал акт в Didox, YYYY-MM-DD. */
   acceptedOn: string | null;
   /** Письма, уже ушедшие по этому акту (номера этапов). */
   stagesDone: number[];
+  /** Последняя связь со с/ф, которую подтвердил человек (действующая или снятая). */
+  didoxLink: DebtorDidoxLink | null;
+}
+
+/**
+ * Связь «акт ↔ счёт-фактура Didox», подтверждённая юристом или админом: сверка не смогла
+ * доказать её сама. Сверка каждый день её перепроверяет и снимает, если с/ф удалили,
+ * переотправили или поменялись суммы.
+ */
+export interface DebtorDidoxLink {
+  id: string;
+  /** invoice — указана с/ф; none — подтвердили, что с/ф к акту нет. */
+  kind: 'invoice' | 'none';
+  didoxNumber: string | null;
+  /** YYYY-MM-DD. */
+  didoxDate: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  /** Снята; cancelledBy null — сняла сверка, причина в cancelReason. */
+  cancelledAt: string | null;
+  cancelledBy: string | null;
+  cancelReason: string | null;
+}
+
+/** Счёт-фактура клиента в Didox, которую можно указать для акта. */
+export interface DidoxInvoiceCandidate {
+  /** Номер без «/1»: «1391» — это пара «1391» и «1391/1». */
+  number: string;
+  /** YYYY-MM-DD. */
+  date: string;
+  sum: string;
+  status: 'signed' | 'pending' | 'rejected';
+  sentOn: string | null;
+  contractNumber: string | null;
+  isSameContract: boolean;
+  /** Акты с долгом, к которым эта с/ф уже привязана. */
+  linkedActs: string[];
+  /** Строки с/ф: услуга, маршрут, машина или контейнер — чтобы отличить одинаковые суммы. */
+  lines: string[];
 }
 
 /**
@@ -1513,9 +1578,18 @@ export interface DebtorDocument {
  */
 export type DebtTermStartSource = 'signed' | 'deemed' | 'act_date';
 
-/** unmatched — в Didox нашлось несколько похожих актов, автоматически не связали. */
+/**
+ * Счёт-фактура в Didox (с 25.11 — по ней, а не по акту). unmatched — нашлось несколько
+ * похожих, автоматически не связали; no_inn — в 1С у клиента нет верного ИНН.
+ */
 export type DidoxActStatus =
-  'signed' | 'pending' | 'rejected' | 'not_found' | 'unmatched';
+  | 'signed'
+  | 'pending'
+  | 'rejected'
+  | 'not_found'
+  | 'not_sent'
+  | 'unmatched'
+  | 'no_inn';
 
 export interface DebtorLetter {
   id: string;
@@ -1533,6 +1607,27 @@ export interface DebtorLetter {
   sentAt: string | null;
   error: string | null;
   caseClosed: boolean;
+  /** Сообщения в Telegram вместе с этим письмом. */
+  telegram: DebtTelegramMessage[];
+}
+
+export type DebtTelegramStatus =
+  'dry_run' | 'queued' | 'sending' | 'sent' | 'error' | 'cancelled';
+
+export interface DebtTelegramMessage {
+  id: string;
+  /** «@username» или «+998…». */
+  peer: string;
+  status: DebtTelegramStatus;
+  error: string | null;
+  sentAt: string | null;
+  text: string;
+}
+
+/** Каналы писем о долге у клиента: выключенный не используется, даже если контакт есть. */
+export interface DebtChannels {
+  email: boolean;
+  telegram: boolean;
 }
 
 export interface DebtStage {
@@ -1553,7 +1648,15 @@ export interface DebtHoliday {
 
 /** Почему письмо не ушло. */
 export type DebtStopReason =
-  'no_email' | 'dispute' | 'claim' | 'no_term' | 'didox_rejected';
+  | 'no_email'
+  | 'dispute'
+  | 'claim'
+  | 'paused'
+  | 'no_term'
+  | 'didox_rejected'
+  | 'no_invoice'
+  | 'invoice_not_sent'
+  | 'invoice_unconfirmed';
 
 export interface DunningRunResult {
   mode: DebtMailMode;
@@ -1570,6 +1673,19 @@ export interface DunningRunResult {
     stage?: number;
     acts: string[];
   }[];
+}
+
+/** Почта или Telegram клиента для писем о долге — ведутся у нас, а не в 1С. */
+export type DebtContactKind = 'email' | 'telegram';
+export interface DebtContact {
+  id: string;
+  kind: DebtContactKind;
+  /** Почта — в нижнем регистре; Telegram — «@username» или «+998901234567». */
+  value: string;
+  /** 1c — перенесён из 1С один раз, manual — внесли вручную. */
+  source: '1c' | 'manual';
+  createdBy: string | null;
+  createdAt: string;
 }
 
 /** Прогон по кнопке идёт на сервере в фоне (около минуты): статус опрашиваем. */
@@ -1607,8 +1723,34 @@ export const receivablesApi = {
     letters: DebtorLetter[];
     deferrals: DebtorDeferral[];
     stops: DebtorStop[];
+    contacts: DebtContact[];
+    /** Может ли текущий сотрудник править контакты: админ, юрист или назначенный. */
+    canEditContacts: boolean;
+    channels: DebtChannels;
   }> {
     return req(`/worker/receivables/${customerId}`);
+  },
+  setChannels(
+    customerId: string,
+    input: Partial<DebtChannels>,
+  ): Promise<DebtChannels> {
+    return req(`/worker/receivables/${customerId}/channels`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+  /** Добавить почту или Telegram клиента; в ответе — все его контакты. */
+  addContact(
+    customerId: string,
+    input: { kind: DebtContactKind; value: string },
+  ): Promise<DebtContact[]> {
+    return req(`/worker/receivables/${customerId}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  removeContact(id: string): Promise<{ id: string }> {
+    return req(`/worker/receivables/contacts/${id}`, { method: 'DELETE' });
   },
   defer(
     customerId: string,
@@ -1633,7 +1775,7 @@ export const receivablesApi = {
   },
   stop(
     customerId: string,
-    input: { kind: DebtStopKind; comment?: string },
+    input: { kind: DebtStopKind; comment?: string; until?: string },
   ): Promise<{ id: string }> {
     return req(`/worker/receivables/${customerId}/stops`, {
       method: 'POST',
@@ -1642,6 +1784,24 @@ export const receivablesApi = {
   },
   cancelStop(id: string): Promise<{ id: string }> {
     return req(`/worker/receivables/stops/${id}/cancel`, { method: 'POST' });
+  },
+  /** С/ф клиента в Didox рядом с датой акта — для подтверждения связи (юрист, админ). */
+  didoxInvoices(documentId: string): Promise<DidoxInvoiceCandidate[]> {
+    return req(`/worker/receivables/documents/${documentId}/didox-invoices`);
+  },
+  linkDidox(
+    documentId: string,
+    input: { kind: 'invoice'; number: string; date: string } | { kind: 'none' },
+  ): Promise<{ id: string }> {
+    return req(`/worker/receivables/documents/${documentId}/didox-link`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  unlinkDidox(linkId: string): Promise<{ id: string }> {
+    return req(`/worker/receivables/didox-links/${linkId}/cancel`, {
+      method: 'POST',
+    });
   },
   holidays(): Promise<DebtHoliday[]> {
     return req('/worker/receivables/holidays');
@@ -1939,10 +2099,21 @@ export const tenderApi = {
       phone: string;
       apiId: number;
       apiHash: string;
+      purpose: TelegramAccountPurpose;
     }) {
       return req<TelegramAccountRow>('/worker/telegram-accounts', {
         method: 'POST',
         body: JSON.stringify(input),
+      });
+    },
+    setPurpose(
+      id: string,
+      purpose: TelegramAccountPurpose,
+      force = false,
+    ): Promise<{ id: string; purpose: TelegramAccountPurpose }> {
+      return req(`/worker/telegram-accounts/${id}/purpose`, {
+        method: 'PATCH',
+        body: JSON.stringify({ purpose, force }),
       });
     },
     sendCode(id: string): Promise<{ ok: boolean }> {
