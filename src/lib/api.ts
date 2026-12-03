@@ -1817,6 +1817,53 @@ export const receivablesApi = {
   },
 };
 
+/** Канал ленты пилота CRM. Почта и Telegram работают, остальные два — впереди. */
+export type PilotChannel = 'email' | 'telegram' | 'whatsapp' | 'wechat';
+
+export interface PilotContact {
+  id: string;
+  name: string;
+  contactChannel: string;
+  /** Когда говорили в последний раз по любому каналу. */
+  lastContactAt: string | null;
+}
+
+/** Состав записи одинаков у всех каналов — это и проверяет пилот. */
+export interface PilotFeedMessage {
+  id: string;
+  channel: PilotChannel;
+  direction: 'outgoing' | 'incoming';
+  text: string | null;
+  subject: string | null;
+  fromAddr: string | null;
+  status: string | null;
+  createdAt: string;
+  mediaKind: string | null;
+  mediaName: string | null;
+  mediaSize: number | null;
+  mediaDuration: number | null;
+  mediaPurged: boolean;
+}
+
+/**
+ * Пилот CRM — скрытый раздел для админа. Маршруты закрыты WorkerAdminGuard,
+ * поэтому у обычного сотрудника запросы отвечают отказом.
+ */
+export const crmPilotApi = {
+  contacts(search?: string): Promise<PilotContact[]> {
+    const q = search ? `?search=${encodeURIComponent(search)}` : '';
+    return req<PilotContact[]>(`/worker/crm-pilot/contacts${q}`);
+  },
+  feed(supplierId: string): Promise<PilotFeedMessage[]> {
+    return req<PilotFeedMessage[]>(`/worker/crm-pilot/contacts/${supplierId}/feed`);
+  },
+  channels(supplierId: string): Promise<Record<PilotChannel, number>> {
+    return req<Record<PilotChannel, number>>(
+      `/worker/crm-pilot/contacts/${supplierId}/channels`,
+    );
+  },
+};
+
 export const tenderApi = {
   suppliers: {
     list(search?: string, includeArchived = false): Promise<SupplierRow[]> {
