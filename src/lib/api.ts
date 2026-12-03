@@ -1824,6 +1824,8 @@ export interface PilotContact {
   id: string;
   name: string;
   contactChannel: string;
+  /** Номер для WhatsApp. Пусто — отправлять некуда. */
+  phone: string | null;
   /** Когда говорили в последний раз по любому каналу. */
   lastContactAt: string | null;
 }
@@ -1861,6 +1863,23 @@ export const crmPilotApi = {
     return req<Record<PilotChannel, number>>(
       `/worker/crm-pilot/contacts/${supplierId}/channels`,
     );
+  },
+  /**
+   * Отправка в WhatsApp с тестового номера Meta.
+   *
+   * Ответ несёт исход: sent — ушло, failed — достоверно не ушло (например,
+   * вне окна 24 часов), unknown — неизвестно, и повторять нельзя: сообщение
+   * могло уйти, а второй вызов даст подрядчику дубль.
+   */
+  sendWhatsApp(input: {
+    supplierId: string;
+    to: string;
+    text: string;
+  }): Promise<{ status: 'sent' | 'failed' | 'unknown'; error?: string }> {
+    return req('/worker/crm-pilot/whatsapp/send', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 };
 
