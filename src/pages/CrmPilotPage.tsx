@@ -49,6 +49,10 @@ export default function CrmPilotPage() {
   const [channels, setChannels] = useState<Record<PilotChannel, number> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Черновик ответа в WhatsApp: пилотный канал, остальные — следующими этапами. */
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendNote, setSendNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -79,6 +83,41 @@ export default function CrmPilotPage() {
       setError((e as Error).message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  /**
+   * Отправить в WhatsApp.
+   *
+   * Исход показываем словами, а не галочкой: «не ушло» и «неизвестно» — разные
+   * вещи, и во втором случае повторять нельзя, сообщение могло уйти.
+   */
+  const send = async () => {
+    if (!selected?.phone || !draft.trim()) return;
+    setSending(true);
+    setSendNote(null);
+    try {
+      const res = await crmPilotApi.sendWhatsApp({
+        supplierId: selected.id,
+        to: selected.phone,
+        text: draft.trim(),
+      });
+      if (res.status === 'sent') {
+        setDraft('');
+        setSendNote('Ушло.');
+        setFeed(await crmPilotApi.feed(selected.id));
+      } else if (res.status === 'failed') {
+        setSendNote(`Не ушло: ${res.error ?? 'канал отказал'}. Можно повторить.`);
+      } else {
+        setSendNote(
+          `Исход неизвестен: ${res.error ?? 'нет ответа'}. Повторять нельзя — ` +
+            'сообщение могло уйти. Посмотрите в WhatsApp.',
+        );
+      }
+    } catch (e) {
+      setSendNote((e as Error).message);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -221,6 +260,43 @@ export default function CrmPilotPage() {
                     С этим подрядчиком ещё не переписывались.
                   </div>
                 )}
+              </div>
+
+              {/* ── Ответ. Пока один канал: WhatsApp на тестовом номере ── */}
+              <div className="border-t p-3 space-y-2">
+                {selected.phone ? (
+                  <>
+                    <div className="flex items-end gap-2">
+                      <textarea
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        placeholder={`Написать в WhatsApp на ${selected.phone}`}
+                        className="flex-1 min-h-[60px] rounded-md border border-border p-2 text-sm"
+                      />
+                      <button
+                        onClick={() => void send()}
+                        disabled={sending || !draft.trim()}
+                        className="h-9 px-3 rounded-lg bg-primary text-primary-foreground text-sm disabled:opacity-40"
+                      >
+                        {sending ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          'Отправить'
+                        )}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Тестовый номер Meta пишет только пяти подтверждённым
+                      получателям. Вне окна 24 часов свободный текст канал не
+                      примет — нужен утверждённый шаблон.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    У подрядчика не указан телефон — отправлять некуда.
+                  </p>
+                )}
+                {sendNote && <p className="text-xs text-amber-700">{sendNote}</p>}
               </div>
             </>
           )}
