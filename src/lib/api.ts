@@ -1858,6 +1858,8 @@ export const tenderApi = {
         email?: string;
         /** Ключ к поиску в Telegram, когда нет username. */
         phone?: string;
+        /** Страна самого подрядчика. Пустая строка — очистить. */
+        country?: string;
         directions?: string[];
         transportModes?: string[];
         vehicleTypes?: string[];
