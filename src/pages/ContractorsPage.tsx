@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Users,
   Send,
@@ -208,15 +215,29 @@ function splitRoute(raw: string): [string, string] | null {
  * указания пары. Направление из них не восстановить, поэтому они показываются
  * как есть с пометкой — логист заменит их при первой правке карточки.
  */
-function RouteEditor({
-  value,
-  onChange,
-  countries,
-}: {
-  value: string[];
-  onChange: (v: string[]) => void;
-  countries: string[];
-}) {
+export interface RouteEditorHandle {
+  /**
+   * Довести набранную, но не добавленную пару в список и вернуть итог.
+   *
+   * Маршрут попадал в карточку только по кнопке «Добавить»: сотрудник
+   * набирал «Китай → Узбекистан», жал «Сохранить», и набранное молча
+   * пропадало. Так 35 из 82 карточек, заведённых вручную, остались без
+   * маршрутов и перестали подбираться под запрос (замечено 03.12.2026).
+   *
+   * Возвращает список, а не полагается на onChange: состояние React
+   * обновится только к следующему отрисовыванию, а отправлять надо сейчас.
+   */
+  flush: () => string[];
+}
+
+const RouteEditor = forwardRef<
+  RouteEditorHandle,
+  {
+    value: string[];
+    onChange: (v: string[]) => void;
+    countries: string[];
+  }
+>(function RouteEditor({ value, onChange, countries }, ref) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [both, setBoth] = useState(false);
@@ -231,21 +252,38 @@ function RouteEditor({
   const canonical = (name: string) =>
     countries.find((c) => c.toLowerCase() === name.toLowerCase()) ?? name;
 
-  const add = () => {
+  /** Список с набранной парой. Пара не набрана — список как был. */
+  const withPending = (): string[] => {
     const a = canonical(from.trim());
     const b = canonical(to.trim());
-    if (!a || !b) return;
+    if (!a || !b) return value;
     const next = [...value];
     const push = (r: string) => {
       if (!next.some((x) => x.toLowerCase() === r.toLowerCase())) next.push(r);
     };
     push(`${a} - ${b}`);
     if (both) push(`${b} - ${a}`);
+    return next;
+  };
+
+  const commit = (): string[] => {
+    const next = withPending();
+    if (next === value) return value;
     onChange(next);
     setFrom('');
     setTo('');
     setBoth(false);
+    return next;
   };
+
+  const add = () => {
+    commit();
+  };
+
+  useImperativeHandle(ref, () => ({ flush: commit }));
+
+  /** Набрано, но не добавлено — показываем прямо под полями. */
+  const pending = from.trim() !== '' || to.trim() !== '';
 
   const listId = 'countries-datalist';
 
@@ -329,9 +367,17 @@ function RouteEditor({
           Добавить
         </button>
       </div>
+
+      {pending && (
+        <p className="text-xs text-amber-600">
+          {from.trim() && to.trim()
+            ? 'Маршрут ещё не в списке — нажмите «Добавить». При сохранении он добавится сам.'
+            : 'Заполните обе страны, иначе маршрут не сохранится.'}
+        </p>
+      )}
     </div>
   );
-}
+});
 
 /** Small segmented channel selector reused by create + bind panels. */
 function ChannelSelect({
@@ -1138,6 +1184,9 @@ function CreateSupplierPanel({
     preferredLanguage: 'RU',
   });
   const [directions, setDirections] = useState<string[]>([]);
+  // Набранный, но не добавленный маршрут доводим сами: без этого он пропадал
+  // молча, и подрядчик оставался без направлений.
+  const routes = useRef<RouteEditorHandle>(null);
   const [modes, setModes] = useState<string[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<string[]>([]);
   const offices = useOffices();
@@ -1162,7 +1211,7 @@ function CreateSupplierPanel({
         name: form.name.trim(),
         contactChannel: form.contactChannel,
         preferredLanguage: form.preferredLanguage,
-        directions,
+        directions: routes.current?.flush() ?? directions,
         transportModes: modes,
         vehicleTypes,
         officeIds,
@@ -1249,6 +1298,7 @@ function CreateSupplierPanel({
           <div className="space-y-1.5">
             <Label>Маршруты</Label>
             <RouteEditor
+              ref={routes}
               value={directions}
               onChange={setDirections}
               countries={countries}
@@ -1429,6 +1479,12 @@ function BindPanel({
   const [directions, setDirections] = useState<string[]>(
     supplier.directions ?? [],
   );
+  // Тот же приём, что и при заведении: набранное, но не добавленное доводим
+  // сами, иначе маршрут пропадает молча.
+  const routes = useRef<RouteEditorHandle>(null);
+  // Страна подрядчика. В правке её не было вовсе — только показ, — и
+  // исправить заведённую без страны карточку было нечем (37 из 82).
+  const [country, setCountry] = useState(supplier.country ?? '');
   const [modes, setModes] = useState<string[]>(supplier.transportModes ?? []);
   const [vehicleTypes, setVehicleTypes] = useState<string[]>(
     supplier.vehicleTypes ?? [],
@@ -1468,11 +1524,12 @@ function BindPanel({
     setSaving(true);
     setError(null);
     try {
-      const dirs = directions;
+      const dirs = routes.current?.flush() ?? directions;
       const res = await tenderApi.suppliers.update(supplier.id, {
         telegramUsername: username.trim() || undefined,
         contacts,
         phone,
+        country: country.trim(),
         contactChannel: channel,
         preferredLanguage: language,
         directions: dirs,
@@ -1502,6 +1559,7 @@ function BindPanel({
           name: c.name ?? null,
         })),
         phone: phone.trim() || null,
+        country: country.trim() || null,
         contactChannel: channel,
         preferredLanguage: language,
         directions: dirs,
@@ -1535,9 +1593,17 @@ function BindPanel({
           </button>
         </div>
 
-        <div className="space-y-1 mb-4 text-sm">
-          <div className="text-xs text-muted-foreground">СТРАНА</div>
-          <div>{supplier.country ?? '—'}</div>
+        <div className="space-y-1.5 mb-4">
+          <Label>Страна</Label>
+          <Input
+            list="countries-datalist"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            placeholder="Казахстан"
+          />
+          <p className="text-xs text-muted-foreground">
+            Где сидит сам подрядчик. На подбор по маршрутам не влияет.
+          </p>
         </div>
 
         {/* Надёжность и история — то, на что смотрят, решая, звать ли подрядчика. */}
@@ -1619,6 +1685,7 @@ function BindPanel({
           <div className="space-y-1.5">
             <Label>Маршруты</Label>
             <RouteEditor
+              ref={routes}
               value={directions}
               onChange={setDirections}
               countries={countries}
