@@ -1864,6 +1864,35 @@ export const crmPilotApi = {
       `/worker/crm-pilot/contacts/${supplierId}/channels`,
     );
   },
+  /** Можно ли писать в канал и почему нет — для выбора под лентой. */
+  replyChannels(supplierId: string): Promise<
+    {
+      channel: PilotChannel;
+      available: boolean;
+      target: string | null;
+      reason: string | null;
+    }[]
+  > {
+    return req(`/worker/crm-pilot/contacts/${supplierId}/reply-channels`);
+  },
+
+  /**
+   * Ответить выбранным каналом.
+   *
+   * Исход возвращается как есть: sent — ушло, failed — достоверно не ушло,
+   * unknown — неизвестно, и повторять нельзя, сообщение могло уйти.
+   */
+  reply(input: {
+    supplierId: string;
+    channel: PilotChannel;
+    text: string;
+  }): Promise<{ channel: PilotChannel; status: 'sent' | 'failed' | 'unknown'; error?: string }> {
+    return req(`/worker/crm-pilot/contacts/${input.supplierId}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ channel: input.channel, text: input.text }),
+    });
+  },
+
   /**
    * Отправка в WhatsApp с тестового номера Meta.
    *

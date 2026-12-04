@@ -49,8 +49,12 @@ export default function CrmPilotPage() {
   const [channels, setChannels] = useState<Record<PilotChannel, number> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Черновик ответа в WhatsApp: пилотный канал, остальные — следующими этапами. */
   const [draft, setDraft] = useState('');
+  /** Чем отвечать. Канал выбирается в ленте — в этом и смысл пилота. */
+  const [channel, setChannel] = useState<PilotChannel>('email');
+  const [replyChannels, setReplyChannels] = useState<
+    { channel: PilotChannel; available: boolean; target: string | null; reason: string | null }[]
+  >([]);
   const [sending, setSending] = useState(false);
   const [sendNote, setSendNote] = useState<string | null>(null);
 
@@ -73,12 +77,19 @@ export default function CrmPilotPage() {
     setLoading(true);
     setError(null);
     try {
-      const [messages, breakdown] = await Promise.all([
+      const [messages, breakdown, reply] = await Promise.all([
         crmPilotApi.feed(contact.id),
         crmPilotApi.channels(contact.id),
+        crmPilotApi.replyChannels(contact.id),
       ]);
       setFeed(messages);
       setChannels(breakdown);
+      setReplyChannels(reply);
+      setSendNote(null);
+      // Выбираем первый доступный канал: у подрядчика с одной только почтой
+      // выбирать нечего, и лишний щелчок ни к чему.
+      const first = reply.find((r) => r.available);
+      if (first) setChannel(first.channel);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -93,13 +104,13 @@ export default function CrmPilotPage() {
    * вещи, и во втором случае повторять нельзя, сообщение могло уйти.
    */
   const send = async () => {
-    if (!selected?.phone || !draft.trim()) return;
+    if (!selected || !draft.trim()) return;
     setSending(true);
     setSendNote(null);
     try {
-      const res = await crmPilotApi.sendWhatsApp({
+      const res = await crmPilotApi.reply({
         supplierId: selected.id,
-        to: selected.phone,
+        channel,
         text: draft.trim(),
       });
       if (res.status === 'sent') {
@@ -121,6 +132,9 @@ export default function CrmPilotPage() {
     }
   };
 
+  /** Выбранный канал со всеми его свойствами: адресом и причиной отказа. */
+  const current = replyChannels.find((c) => c.channel === channel);
+
   const used = useMemo(
     () =>
       channels
@@ -141,9 +155,9 @@ export default function CrmPilotPage() {
     <div className="p-4 space-y-4">
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
         <b>Пилот CRM.</b> Раздел скрытый и работает на боевых данных: это
-        проверка приёмов будущей системы, а не рабочий инструмент. Пока он
-        только показывает переписку — ответ и новые каналы появятся следующими
-        этапами.
+        проверка приёмов будущей системы, а не рабочий инструмент. Переписка по
+        всем каналам идёт одним списком, ответ уходит выбранным каналом; WeChat
+        появится следующим этапом.
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">
@@ -262,38 +276,60 @@ export default function CrmPilotPage() {
                 )}
               </div>
 
-              {/* ── Ответ. Пока один канал: WhatsApp на тестовом номере ── */}
+              {/* ── Ответ: канал выбирается здесь же ── */}
               <div className="border-t p-3 space-y-2">
-                {selected.phone ? (
-                  <>
-                    <div className="flex items-end gap-2">
-                      <textarea
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        placeholder={`Написать в WhatsApp на ${selected.phone}`}
-                        className="flex-1 min-h-[60px] rounded-md border border-border p-2 text-sm"
-                      />
-                      <button
-                        onClick={() => void send()}
-                        disabled={sending || !draft.trim()}
-                        className="h-9 px-3 rounded-lg bg-primary text-primary-foreground text-sm disabled:opacity-40"
-                      >
-                        {sending ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : (
-                          'Отправить'
-                        )}
-                      </button>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Тестовый номер Meta пишет только пяти подтверждённым
-                      получателям. Вне окна 24 часов свободный текст канал не
-                      примет — нужен утверждённый шаблон.
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    У подрядчика не указан телефон — отправлять некуда.
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {replyChannels.map((c) => (
+                    <button
+                      key={c.channel}
+                      type="button"
+                      onClick={() => c.available && setChannel(c.channel)}
+                      disabled={!c.available}
+                      // Причина недоступности — во всплывающей подсказке:
+                      // серая кнопка без объяснения читается как поломка.
+                      title={c.available ? (c.target ?? '') : (c.reason ?? '')}
+                      className={cn(
+                        'px-2.5 py-1 rounded-lg text-xs border transition-colors',
+                        c.available
+                          ? channel === c.channel
+                            ? CHANNEL_CLASS[c.channel]
+                            : 'border-border hover:bg-muted/50'
+                          : 'border-dashed border-border text-muted-foreground/60 cursor-not-allowed',
+                      )}
+                    >
+                      {CHANNEL_LABEL[c.channel]}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-end gap-2">
+                  <textarea
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={
+                      current?.available
+                        ? `Написать в ${CHANNEL_LABEL[channel]}${current.target ? ` на ${current.target}` : ''}`
+                        : 'Выберите канал выше'
+                    }
+                    disabled={!current?.available}
+                    className="flex-1 min-h-[60px] rounded-md border border-border p-2 text-sm disabled:bg-muted/40"
+                  />
+                  <button
+                    onClick={() => void send()}
+                    disabled={sending || !draft.trim() || !current?.available}
+                    className="h-9 px-3 rounded-lg bg-primary text-primary-foreground text-sm disabled:opacity-40"
+                  >
+                    {sending ? <Loader2 size={14} className="animate-spin" /> : 'Отправить'}
+                  </button>
+                </div>
+
+                {!current?.available && current?.reason && (
+                  <p className="text-xs text-amber-700">{current.reason}</p>
+                )}
+                {channel === 'whatsapp' && current?.available && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Тестовый номер Meta пишет только пяти подтверждённым получателям, и
+                    вне окна 24 часов свободный текст канал не примет.
                   </p>
                 )}
                 {sendNote && <p className="text-xs text-amber-700">{sendNote}</p>}
@@ -310,7 +346,7 @@ export default function CrmPilotPage() {
           <Mail size={11} /> почта и <MessageSquare size={11} /> Telegram — уже работают
         </span>
         <span className="flex items-center gap-1">
-          <Phone size={11} /> WhatsApp и WeChat — следующие этапы пилота
+          <Phone size={11} /> WhatsApp — на тестовом номере; WeChat впереди
         </span>
       </div>
     </div>
