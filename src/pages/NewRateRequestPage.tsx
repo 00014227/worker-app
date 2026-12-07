@@ -286,6 +286,15 @@ export default function NewRateRequestPage() {
     });
   };
 
+  /**
+   * Что нашлось в Битриксе за пределами списка.
+   *
+   * Список под кнопкой — один этап, «Расчёт ставки». Сделку, которая ещё не
+   * дошла до него или уже ушла дальше, видно только так.
+   */
+  const [foundDeals, setFoundDeals] = useState<BitrixDealRow[] | null>(null);
+  const [searching, setSearching] = useState(false);
+
   /** Свои сделки первыми, затем остальные; поиск по названию и номеру. */
   const visibleDeals = useMemo(() => {
     const list = deals ?? [];
@@ -297,6 +306,40 @@ export default function NewRateRequestPage() {
       : list;
     return [...found].sort((a, b) => Number(b.mine) - Number(a.mine));
   }, [deals, dealSearch]);
+
+  /**
+   * Спрашиваем Битрикс, когда в загруженном списке совпадений нет.
+   *
+   * С задержкой: логист набирает номер по цифре, и запрос на каждую цифру
+   * означал бы пять обращений к Битриксу вместо одного.
+   */
+  useEffect(() => {
+    const q = dealSearch.trim();
+    if (q.length < 2 || visibleDeals.length > 0) {
+      setFoundDeals(null);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      tenderApi.tenders
+        .searchBitrixDeals(q)
+        .then((rows) => {
+          if (!cancelled) setFoundDeals(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setFoundDeals([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      setSearching(false);
+    };
+  }, [dealSearch, visibleDeals.length]);
 
   const openDeals = async () => {
     setDealsOpen(true);
@@ -1343,7 +1386,7 @@ export default function NewRateRequestPage() {
                   Сделки на этапе «Расчет ставки»
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Из воронки вашего офиса
+                  Из воронки вашего офиса. По номеру найдётся сделка с любого этапа
                 </p>
               </div>
               <button
@@ -1382,10 +1425,55 @@ export default function NewRateRequestPage() {
                 </div>
               )}
               {deals != null && visibleDeals.length === 0 && !dealsError && (
-                <div className="py-10 text-center text-sm text-muted-foreground px-4">
-                  Сделок на этапе «Расчет ставки» не найдено
+                <div className="py-6 text-center text-sm text-muted-foreground px-4">
+                  {dealSearch.trim().length < 2 ? (
+                    'Сделок на этапе «Расчет ставки» не найдено'
+                  ) : searching ? (
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="animate-spin" size={14} /> Ищем в Битриксе…
+                    </span>
+                  ) : foundDeals && foundDeals.length === 0 ? (
+                    <>
+                      Сделка не найдена в воронке вашего офиса.
+                      <div className="text-xs mt-1">
+                        Проверьте номер: сделки других офисов сюда не попадают.
+                      </div>
+                    </>
+                  ) : (
+                    'На этапе «Расчет ставки» такого нет — ищем дальше по воронке'
+                  )}
                 </div>
               )}
+
+              {/* Найденные поиском: любой этап воронки, поэтому этап подписан. */}
+              {visibleDeals.length === 0 &&
+                foundDeals?.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => applyDeal(d.id)}
+                    disabled={prefilling != null}
+                    className="w-full text-left px-4 py-2.5 border-b last:border-b-0 hover:bg-muted/40 disabled:opacity-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium truncate">{d.title}</span>
+                      {d.mine && (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium bg-primary/10 text-primary">
+                          моя
+                        </span>
+                      )}
+                      {prefilling === d.id && (
+                        <Loader2 size={12} className="animate-spin shrink-0" />
+                      )}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-0.5">
+                      #{d.id}
+                      {d.stage && ` · ${d.stage}`}
+                      {(d.origin || d.destination) &&
+                        ` · ${d.origin ?? '?'} → ${d.destination ?? '?'}`}
+                    </div>
+                  </button>
+                ))}
               {visibleDeals.map((d, i) => (
                 <button
                   key={d.id}
