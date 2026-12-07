@@ -875,6 +875,11 @@ export interface BitrixDealRow {
   origin: string | null;
   destination: string | null;
   createdAt: string | null;
+  /**
+   * Этап сделки — только у найденных поиском: в списке все с одного этапа.
+   * Найденная по номеру может стоять где угодно, вплоть до потерь.
+   */
+  stage?: string | null;
 }
 
 /** Поля запроса, заполненные из сделки, + что осталось заполнить руками. */
@@ -2067,6 +2072,15 @@ export const tenderApi = {
     /** Сделки воронки офиса на этапе «Расчет ставки» (свои первыми). */
     bitrixDeals(): Promise<BitrixDealRow[]> {
       return req<BitrixDealRow[]>('/worker/tenders/bitrix-deals');
+    },
+    /**
+     * Поиск сделки по номеру или части названия — в воронке офиса, любой этап.
+     * Нужен, когда сделки нет на этапе «Расчёт ставки», а номер известен.
+     */
+    searchBitrixDeals(query: string): Promise<BitrixDealRow[]> {
+      return req<BitrixDealRow[]>(
+        `/worker/tenders/bitrix-deals/search?q=${encodeURIComponent(query)}`,
+      );
     },
     /** Поля запроса из выбранной сделки. */
     dealPrefill(dealId: number): Promise<DealPrefill> {
