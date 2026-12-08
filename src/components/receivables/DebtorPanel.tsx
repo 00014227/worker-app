@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, EyeOff, Loader2, Send } from 'lucide-react';
+import { Eye, EyeOff, FileText, Loader2, RotateCcw, Send } from 'lucide-react';
 import {
   receivablesApi,
   STOP_KIND_LABELS,
@@ -16,6 +16,7 @@ import {
 } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import {
+  DIDOX_DRAFT_STATUS,
   LETTER_STATUS,
   MAIL_MODE,
   TELEGRAM_STATUS,
@@ -28,7 +29,14 @@ import {
   termLabel,
   todayYmd,
 } from './receivables-meta';
-import { Drawer, Notice, Panel, Pill, SectionTitle } from './receivables-ui';
+import {
+  Drawer,
+  Notice,
+  Panel,
+  Pill,
+  SectionTitle,
+  buttonClass,
+} from './receivables-ui';
 import { ContactsSection } from './ContactsSection';
 import { DeferralSection } from './DeferralSection';
 import { DidoxLinkSection } from './DidoxLinkSection';
@@ -183,6 +191,8 @@ export function DebtorPanel({
                 key={letter.id}
                 letter={letter}
                 currentMode={mode}
+                canAct={canAct}
+                onChanged={handleChanged}
                 stageTitle={
                   stages.find((stage) => stage.stage === letter.stage)?.title ??
                   `Письмо ${letter.stage}`
@@ -309,13 +319,41 @@ function LetterCard({
   letter,
   currentMode,
   stageTitle,
+  canAct,
+  onChanged,
 }: {
   letter: DebtorLetter;
   currentMode: DebtMailMode;
   stageTitle: string;
+  /** Юрист или админ: только им можно вернуть письмо в очередь. */
+  canAct: boolean;
+  onChanged: () => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const status = LETTER_STATUS[letter.status];
+  const draft = letter.didoxDraft;
+
+  const retry = async () => {
+    if (
+      !window.confirm(
+        'Отправить заново? Письмо вернётся в очередь и уйдёт при следующем прогоне (по расписанию или «Прогнать сейчас»).\n\n' +
+          'Сначала проверьте ящик и Didox: после сбоя письмо или черновик могли уже дойти — тогда клиент получит дубль.',
+      )
+    )
+      return;
+    setIsRetrying(true);
+    setRetryError(null);
+    try {
+      await receivablesApi.retryLetter(letter.id);
+      onChanged();
+    } catch (error) {
+      setRetryError((error as Error).message);
+    } finally {
+      setIsRetrying(false);
+    }
+  };
 
   return (
     <Panel className={cn('space-y-2', letter.caseClosed && 'opacity-60')}>
@@ -367,6 +405,59 @@ function LetterCard({
           )}
         </div>
       ))}
+      {draft && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+          <FileText size={13} />
+          Черновик в Didox № {draft.documentNo}:
+          <Pill tone={DIDOX_DRAFT_STATUS[draft.status].tone}>
+            {DIDOX_DRAFT_STATUS[draft.status].label}
+          </Pill>
+          {draft.draftedAt && formatDateTime(draft.draftedAt)}
+          {draft.url && (
+            <a
+              href={draft.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClass.link}
+            >
+              Открыть в Didox
+            </a>
+          )}
+          {draft.error && draft.status !== 'created' && (
+            <span className={draft.status === 'error' ? 'text-red-700' : ''}>
+              {draft.error}
+            </span>
+          )}
+        </div>
+      )}
+
+      {letter.canRetry && (
+        <div className="space-y-1 rounded-[10px] border border-amber-200 bg-amber-50/60 px-3 py-2 text-[13px]">
+          <div className="text-amber-900">
+            Отправка застряла после сбоя и сама не повторится.
+          </div>
+          {canAct ? (
+            <button
+              type="button"
+              onClick={retry}
+              disabled={isRetrying}
+              className={buttonClass.outline}
+            >
+              {isRetrying ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <RotateCcw size={14} />
+              )}
+              Отправить заново
+            </button>
+          ) : (
+            <div className="text-[12px] text-muted-foreground">
+              Отправить заново может юрист или админ.
+            </div>
+          )}
+          {retryError && <div className="text-red-700">{retryError}</div>}
+        </div>
+      )}
 
       <button
         type="button"

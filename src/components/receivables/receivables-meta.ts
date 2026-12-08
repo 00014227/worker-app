@@ -1,4 +1,5 @@
 import type {
+  DebtDidoxDraftStatus,
   DebtLetterStatus,
   DebtMailMode,
   DebtStopReason,
@@ -47,6 +48,20 @@ export const TELEGRAM_STATUS: Record<
   sent: { label: 'ушло', tone: 'green' },
   error: { label: 'не ушло', tone: 'red' },
   cancelled: { label: 'отменено', tone: 'neutral' },
+};
+
+export const DIDOX_DRAFT_STATUS: Record<
+  DebtDidoxDraftStatus,
+  { label: string; tone: Tone }
+> = {
+  dry_run: { label: 'только в журнале', tone: 'neutral' },
+  not_created: { label: 'в тестовом режиме не создаётся', tone: 'neutral' },
+  queued: { label: 'ждёт создания', tone: 'blue' },
+  creating: { label: 'создаётся', tone: 'blue' },
+  created: { label: 'создан, ждёт подписи юриста', tone: 'green' },
+  error: { label: 'не создан', tone: 'red' },
+  check: { label: 'Didox не ответил — проверьте вручную', tone: 'amber' },
+  cancelled: { label: 'отменён', tone: 'neutral' },
 };
 
 export const MAIL_MODE: Record<

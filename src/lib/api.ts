@@ -1614,6 +1614,29 @@ export interface DebtorLetter {
   caseClosed: boolean;
   /** Сообщения в Telegram вместе с этим письмом. */
   telegram: DebtTelegramMessage[];
+  /** Письмо 5 — черновиком в Didox; у остальных писем null. */
+  didoxDraft: DebtorDidoxDraft | null;
+  /** Что-то из письма застряло после сбоя — юрист может вернуть его в очередь. */
+  canRetry: boolean;
+}
+
+export type DebtDidoxDraftStatus =
+  | 'dry_run'
+  | 'not_created'
+  | 'queued'
+  | 'creating'
+  | 'created'
+  | 'error'
+  | 'check'
+  | 'cancelled';
+
+export interface DebtorDidoxDraft {
+  status: DebtDidoxDraftStatus;
+  documentNo: string;
+  /** Ссылка в веб-кабинет Didox — только у созданного черновика. */
+  url: string | null;
+  error: string | null;
+  draftedAt: string | null;
 }
 
 export type DebtTelegramStatus =
@@ -1789,6 +1812,14 @@ export const receivablesApi = {
   },
   cancelStop(id: string): Promise<{ id: string }> {
     return req(`/worker/receivables/stops/${id}/cancel`, { method: 'POST' });
+  },
+  /** Застрявшее письмо — снова в очередь; уйдёт со следующим прогоном (юрист, админ). */
+  retryLetter(
+    letterId: string,
+  ): Promise<{ email: boolean; telegram: number; didox: number }> {
+    return req(`/worker/receivables/letters/${letterId}/retry`, {
+      method: 'POST',
+    });
   },
   /** С/ф клиента в Didox рядом с датой акта — для подтверждения связи (юрист, админ). */
   didoxInvoices(documentId: string): Promise<DidoxInvoiceCandidate[]> {
