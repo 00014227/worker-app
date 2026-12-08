@@ -1,2 +1,2 @@
-/api/*  http://165.245.217.29:3000/api/:splat  200
+/api/*  https://165-245-217-29.nip.io/api/:splat  200
 /*      /index.html                            200

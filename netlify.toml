@@ -4,7 +4,7 @@
 
 [[redirects]]
   from = "/api/*"
-  to = "http://165.245.217.29:3000/api/:splat"
+  to = "https://165-245-217-29.nip.io/api/:splat"
   status = 200
   force = true
 
