@@ -443,6 +443,8 @@ function EmployeePanel({
   const [savingCard, setSavingCard] = useState(false);
   const [savingAccess, setSavingAccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Ошибка «Сохранить изменения» — у самой кнопки: верх карточки в этот момент не виден. */
+  const [cardError, setCardError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -498,11 +500,16 @@ function EmployeePanel({
 
   const saveCard = async () => {
     setSavingCard(true);
-    setError(null);
+    setCardError(null);
+    const trimmedEmail = email.trim();
     try {
       const row = await employeeApi.update(employee.id, {
         name: name.trim(),
-        email,
+        // Email — только если его меняли: бэкенд проверяет формат, и пустой адрес
+        // у сотрудника без почты не давал сохранить даже одну галочку.
+        ...(trimmedEmail !== (employee.email ?? '')
+          ? { email: trimmedEmail }
+          : {}),
         phone,
         departmentId,
         reportsEnabled,
@@ -520,7 +527,7 @@ function EmployeePanel({
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (e) {
-      setError((e as Error).message);
+      setCardError((e as Error).message);
     } finally {
       setSavingCard(false);
     }
@@ -829,6 +836,8 @@ function EmployeePanel({
             сотрудник КАМ.
           </p>
 
+          {cardError && <div className="text-xs text-red-600">{cardError}</div>}
+
           <button
             onClick={saveCard}
             disabled={savingCard || !cardChanged || name.trim().length < 2}
@@ -937,37 +946,58 @@ function CreateEmployeePanel({
   const [form, setForm] = useState<CreateEmployeeInput>({ name: '' });
   const [withAccess, setWithAccess] = useState(true);
   const [password, setPassword] = useState(() => generatePassword());
+  const [canEditDebtContacts, setCanEditDebtContacts] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const set = (patch: Partial<CreateEmployeeInput>) =>
     setForm((f) => ({ ...f, ...patch }));
 
+  const isAdmin = form.isAdmin ?? false;
+  const isLawyer = form.isLawyer ?? false;
+
   const save = async () => {
     setSaving(true);
     setError(null);
+    let created: EmployeeAdminRow;
     try {
-      onCreated(
-        await employeeApi.create({
-          name: form.name.trim(),
-          email: form.email?.trim() || undefined,
-          phone: form.phone?.trim() || undefined,
-          isAdmin: form.isAdmin ?? false,
-          isLawyer: form.isLawyer ?? false,
-          bitrix24Id: form.bitrix24Id,
-          departmentId: form.departmentId || undefined,
-          ...(withAccess
-            ? {
-                login: (form.login || suggestLogin(form.name)).trim(),
-                password,
-              }
-            : {}),
-        }),
-      );
+      created = await employeeApi.create({
+        name: form.name.trim(),
+        email: form.email?.trim() || undefined,
+        phone: form.phone?.trim() || undefined,
+        isAdmin,
+        isLawyer,
+        bitrix24Id: form.bitrix24Id,
+        departmentId: form.departmentId || undefined,
+        ...(withAccess
+          ? {
+              login: (form.login || suggestLogin(form.name)).trim(),
+              password,
+            }
+          : {}),
+      });
     } catch (e) {
       setError((e as Error).message);
       setSaving(false);
+      return;
     }
+
+    // Право на дебиторку при создании бэкенд не принимает — ставим вторым запросом.
+    // Админам и юристам оно не нужно: у них есть и так.
+    if (canEditDebtContacts && !isAdmin && !isLawyer) {
+      try {
+        created = await employeeApi.update(created.id, {
+          canEditDebtContacts: true,
+        });
+      } catch (e) {
+        // Сотрудник уже создан: повторное «Создать» завело бы дубль, поэтому только сообщаем.
+        window.alert(
+          `Сотрудник создан, но право на дебиторку не сохранилось: ${(e as Error).message}\n` +
+            'Откройте его карточку и поставьте галочку ещё раз.',
+        );
+      }
+    }
+    onCreated(created);
   };
 
   return (
@@ -1102,6 +1132,17 @@ function CreateEmployeePanel({
               className="w-4 h-4"
             />
             <span>Юрист — доступ к проверке контрагентов</span>
+          </label>
+
+          <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={canEditDebtContacts || isAdmin || isLawyer}
+              disabled={isAdmin || isLawyer}
+              onChange={(event) => setCanEditDebtContacts(event.target.checked)}
+              className="w-4 h-4"
+            />
+            <span>Дебиторка — правит почту и Telegram клиентов</span>
           </label>
 
           {error && <div className="text-xs text-red-600">{error}</div>}
