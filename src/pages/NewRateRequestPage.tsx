@@ -164,8 +164,11 @@ export default function NewRateRequestPage() {
 
   const isTemp = form.cargoType === 'температурный';
   const isHazard = form.cargoType === 'опасный';
-  // Temperature cargo travels only in a reefer.
-  const vehicleOptions = isTemp ? [REF_VEHICLE_TYPE] : [...VEHICLE_TYPES];
+  // Температурный груз возит только реф, но сам реф берёт и обычный груз:
+  // под акцизное и генеральное его тоже спрашивают, поэтому в общем списке он есть.
+  const vehicleOptions = isTemp
+    ? [REF_VEHICLE_TYPE]
+    : [...VEHICLE_TYPES, REF_VEHICLE_TYPE];
 
   const set = (patch: Partial<FormState>) =>
     setForm((f) => ({ ...f, ...patch }));
@@ -195,12 +198,15 @@ export default function NewRateRequestPage() {
     setForm((f) => ({
       ...f,
       cargoType,
-      // Keep the body type consistent with the cargo, and drop values that no
-      // longer apply so they can't be submitted invisibly.
+      // Реф доступен любому грузу, поэтому выбранный руками кузов при смене
+      // типа груза больше не стираем. Обнуляется только тот REF, который мы
+      // сами подставили под температурный груз: иначе после переключения на
+      // генеральный в запрос уедет рефрижератор, которого логист не выбирал.
       vehicleType:
         cargoType === 'температурный'
           ? REF_VEHICLE_TYPE
-          : f.vehicleType === REF_VEHICLE_TYPE
+          : f.cargoType === 'температурный' &&
+              f.vehicleType === REF_VEHICLE_TYPE
             ? ''
             : f.vehicleType,
       hazardClass: cargoType === 'опасный' ? f.hazardClass : '',

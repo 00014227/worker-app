@@ -927,7 +927,7 @@ export const CARGO_TYPES = [
 ] as const;
 export type CargoType = (typeof CARGO_TYPES)[number];
 
-/** Кузова. REF — только для температурного груза. */
+/** Кузова. Температурный груз — только REF; сам REF доступен любому грузу. */
 export const VEHICLE_TYPES = [
   '10 т. тент',
   '10 т. box',
