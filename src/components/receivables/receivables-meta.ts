@@ -117,11 +117,12 @@ export const formatMoneyList = (items: MoneyByCurrency[]) =>
 /** YYYY-MM-DD → ДД.ММ.ГГГГ без Date: иначе часовой пояс сдвинет день. */
 export const formatDate = (ymd: string) => ymd.split('-').reverse().join('.');
 
+/** Дата по Ташкенту, YYYY-MM-DD. */
+export const tashkentYmd = (date: Date) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(date);
+
 /** Сегодня по Ташкенту, YYYY-MM-DD — по этому календарю считаются просрочка и отсрочка. */
-export const todayYmd = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(
-    new Date(),
-  );
+export const todayYmd = () => tashkentYmd(new Date());
 
 export const addDaysYmd = (ymd: string, days: number) => {
   const date = new Date(`${ymd}T00:00:00Z`);
