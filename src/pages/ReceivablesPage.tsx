@@ -13,6 +13,9 @@ import { cn } from '@/lib/utils';
 import {
   RUN_DESTINATION,
   STOP_REASON_LABELS,
+  formatShortDate,
+  tashkentYmd,
+  todayYmd,
 } from '@/components/receivables/receivables-meta';
 import { Notice, buttonClass } from '@/components/receivables/receivables-ui';
 import {
@@ -63,6 +66,20 @@ function runNotice(
   };
 }
 
+/** Последнее письмо создано сегодня (по Ташкенту). */
+const wroteToday = (row: DebtorRow, today: string) =>
+  !!row.lastLetter && tashkentYmd(new Date(row.lastLetter.createdAt)) === today;
+
+/**
+ * Письмо уйдёт в ближайший прогон: его день не позже дня прогона, стопа нет и есть
+ * куда писать. Письму 5 почта не нужна — это черновик в Didox.
+ */
+const writesOnRun = (row: DebtorRow, runDay: string, lastStage: number) =>
+  !!row.nextLetter &&
+  row.nextLetter.date <= runDay &&
+  row.stops.length === 0 &&
+  (row.canReach || row.nextLetter.stage === lastStage);
+
 const chipClass = (isActive: boolean) =>
   cn(
     'h-9 rounded-full px-3.5 text-[13px] font-medium transition-colors',
@@ -84,6 +101,9 @@ export default function ReceivablesPage() {
   const [onlyDeferred, setOnlyDeferred] = useState(false);
   /** Этап из сводки; 0 — «писем ещё не было», null — все. */
   const [stageFilter, setStageFilter] = useState<number | null>(null);
+  const [letterFilter, setLetterFilter] = useState<'today' | 'next-run' | null>(
+    null,
+  );
   const [selected, setSelected] = useState<DebtorRow | null>(null);
   const [showHolidays, setShowHolidays] = useState(false);
 
@@ -115,11 +135,24 @@ export default function ReceivablesPage() {
   const runResult = manualRun.finished ? runNotice(manualRun.finished) : null;
 
   const allRows = useMemo(() => data?.rows ?? [], [data]);
+  const today = todayYmd();
+  const runDay = data?.nextRun ? tashkentYmd(new Date(data.nextRun)) : null;
+  /** Письмо 5 — черновик в Didox, ему не нужны почта и Telegram. */
+  const lastStage = Math.max(
+    5,
+    ...(data?.stages ?? []).map((item) => item.stage),
+  );
   const rows = useMemo(() => {
     const query = search.trim().toLowerCase();
     return allRows.filter((row) => {
       if (onlyStops && row.stops.length === 0) return false;
       if (onlyDeferred && !row.deferral) return false;
+      if (letterFilter === 'today' && !wroteToday(row, today)) return false;
+      if (
+        letterFilter === 'next-run' &&
+        (!runDay || !writesOnRun(row, runDay, lastStage))
+      )
+        return false;
       if (stageFilter !== null && (row.stage?.stage ?? 0) !== stageFilter)
         return false;
       if (!query) return true;
@@ -128,18 +161,39 @@ export default function ReceivablesPage() {
         (row.inn ?? '').includes(query)
       );
     });
-  }, [allRows, search, onlyStops, onlyDeferred, stageFilter]);
+  }, [
+    allRows,
+    search,
+    onlyStops,
+    onlyDeferred,
+    stageFilter,
+    letterFilter,
+    today,
+    runDay,
+    lastStage,
+  ]);
 
   const stoppedCount = allRows.filter((row) => row.stops.length).length;
   const deferredCount = allRows.filter((row) => row.deferral).length;
+  const todayCount = allRows.filter((row) => wroteToday(row, today)).length;
+  const nextRunCount = runDay
+    ? allRows.filter((row) => writesOnRun(row, runDay, lastStage)).length
+    : 0;
+  const toggleLetterFilter = (filter: 'today' | 'next-run') =>
+    setLetterFilter((current) => (current === filter ? null : filter));
   const hasFilters =
-    !!search || onlyStops || onlyDeferred || stageFilter !== null;
+    !!search ||
+    onlyStops ||
+    onlyDeferred ||
+    stageFilter !== null ||
+    letterFilter !== null;
 
   const resetFilters = () => {
     setSearch('');
     setOnlyStops(false);
     setOnlyDeferred(false);
     setStageFilter(null);
+    setLetterFilter(null);
   };
 
   const runNow = () => {
@@ -274,6 +328,25 @@ export default function ReceivablesPage() {
         >
           С отсрочкой{deferredCount ? ` · ${deferredCount}` : ''}
         </button>
+        <button
+          type="button"
+          aria-pressed={letterFilter === 'today'}
+          onClick={() => toggleLetterFilter('today')}
+          className={chipClass(letterFilter === 'today')}
+        >
+          Письмо было сегодня{todayCount ? ` · ${todayCount}` : ''}
+        </button>
+        {runDay && (
+          <button
+            type="button"
+            aria-pressed={letterFilter === 'next-run'}
+            onClick={() => toggleLetterFilter('next-run')}
+            className={chipClass(letterFilter === 'next-run')}
+          >
+            Письмо будет {formatShortDate(runDay)}
+            {nextRunCount ? ` · ${nextRunCount}` : ''}
+          </button>
+        )}
         {hasFilters && (
           <button
             type="button"
