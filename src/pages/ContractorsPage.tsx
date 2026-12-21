@@ -36,8 +36,7 @@ import {
   ContactLanguage,
   CONTACT_LANGUAGE_LABELS,
   DuplicateSupplierMatch,
-  VEHICLE_TYPES,
-  REF_VEHICLE_TYPE,
+  VEHICLE_GROUPS_ALL,
 } from '../lib/api';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -58,10 +57,18 @@ const MODE_LABEL: Record<string, string> = Object.fromEntries(
   MODES.map((m) => [m.value, m.label]),
 );
 
-const VEHICLE_OPTIONS: { value: string; label: string }[] = [
-  ...VEHICLE_TYPES,
-  REF_VEHICLE_TYPE,
-].map((v) => ({ value: v, label: v }));
+/**
+ * Парк подрядчика — тот же набор и те же группы, что в форме запроса
+ * (VEHICLE_GROUPS_ALL в api.ts). Без контейнеров и сборного подрядчик не может
+ * заявить, что их возит, и отбор под контейнерный запрос его не найдёт.
+ */
+const VEHICLE_GROUP_OPTIONS: {
+  label: string;
+  options: { value: string; label: string }[];
+}[] = VEHICLE_GROUPS_ALL.map((g) => ({
+  label: g.label,
+  options: g.items.map((v) => ({ value: v, label: v })),
+}));
 
 /**
  * Справочник офисов для выбора в карточке подрядчика.
@@ -191,6 +198,33 @@ function TogglePicker({
         >
           {m.label}
         </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Тот же выбор чипами, но по группам с подписями. Плоским рядом четырнадцать
+ * кузовов, контейнеров и сборного не читаются: глазу не за что зацепиться.
+ */
+function GroupedTogglePicker({
+  groups,
+  value,
+  onChange,
+}: {
+  groups: { label: string; options: { value: string; label: string }[] }[];
+  value: string[];
+  onChange: (v: string[]) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {groups.map((g) => (
+        <div key={g.label} className="space-y-1">
+          <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
+            {g.label}
+          </div>
+          <TogglePicker options={g.options} value={value} onChange={onChange} />
+        </div>
       ))}
     </div>
   );
@@ -1311,20 +1345,21 @@ function CreateSupplierPanel({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Виды транспорта</Label>
+            <Label>Типы перевозки</Label>
             <TogglePicker options={MODES} value={modes} onChange={setModes} />
           </div>
 
           <div className="space-y-1.5">
-            <Label>Типы кузова</Label>
-            <TogglePicker
-              options={VEHICLE_OPTIONS}
+            <Label>Виды транспорта</Label>
+            <GroupedTogglePicker
+              groups={VEHICLE_GROUP_OPTIONS}
               value={vehicleTypes}
               onChange={setVehicleTypes}
             />
             <p className="text-xs text-muted-foreground">
-              По ним запрос отбирает подрядчиков под нужный кузов. Пусто —
-              подрядчик остаётся в списке, просто не отфильтруется.
+              Кузова, контейнеры, сборный груз. По ним запрос отбирает
+              подрядчиков под нужный транспорт. Пусто — подрядчик остаётся в
+              списке, просто не отфильтруется.
             </p>
           </div>
 
@@ -1697,20 +1732,21 @@ function BindPanel({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Виды транспорта</Label>
+            <Label>Типы перевозки</Label>
             <TogglePicker options={MODES} value={modes} onChange={setModes} />
           </div>
 
           <div className="space-y-1.5">
-            <Label>Типы кузова</Label>
-            <TogglePicker
-              options={VEHICLE_OPTIONS}
+            <Label>Виды транспорта</Label>
+            <GroupedTogglePicker
+              groups={VEHICLE_GROUP_OPTIONS}
               value={vehicleTypes}
               onChange={setVehicleTypes}
             />
             <p className="text-xs text-muted-foreground">
-              По ним запрос отбирает подрядчиков под нужный кузов. Пусто —
-              подрядчик остаётся в списке, просто не отфильтруется.
+              Кузова, контейнеры, сборный груз. По ним запрос отбирает
+              подрядчиков под нужный транспорт. Пусто — подрядчик остаётся в
+              списке, просто не отфильтруется.
             </p>
           </div>
 
