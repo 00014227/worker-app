@@ -653,6 +653,14 @@ export default function RateRequestDetailPage() {
                     ⚖️ {Number(tender.weightKg).toLocaleString('ru-RU')} кг
                   </span>
                 )}
+                {/* Объём и упаковка есть только у сборных грузов: у старых
+                    запросов и у фур с контейнерами они пустые, и это правда,
+                    а не пробел — поэтому просто не показываются. */}
+                {tender.volumeM3 && (
+                  <span>
+                    📏 {Number(tender.volumeM3).toLocaleString('ru-RU')} м³
+                  </span>
+                )}
                 {tender.cargoType && (
                   <span>
                     📦 {tender.cargoType}
@@ -674,6 +682,12 @@ export default function RateRequestDetailPage() {
                   </span>
                 )}
                 {tender.loadingMethod && <span>↕️ {tender.loadingMethod}</span>}
+                {tender.packaging && (
+                  <span>
+                    🧺 {tender.packaging}
+                    {tender.packagingNote ? ` (${tender.packagingNote})` : ''}
+                  </span>
+                )}
                 {tender.hsCodes && <span>🔢 ТНВЭД: {tender.hsCodes}</span>}
                 {tender.incoterms && <span>📑 {tender.incoterms}</span>}
                 {tender.bidDeadline && (
