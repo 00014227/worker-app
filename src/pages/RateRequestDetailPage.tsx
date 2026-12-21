@@ -377,11 +377,26 @@ export default function RateRequestDetailPage() {
     navigate('.', { replace: true, state: null });
   }, [requestedChatId, tender, navigate]);
 
+  /**
+   * Закрыть запрос.
+   *
+   * Спрашиваем ВСЕГДА, как и у кнопки удаления: confirmOnStand молчит на боевой
+   * сборке, а с 21.12.2026 закрытие московским офисом раскрывает подрядчикам
+   * лучший полученный тариф — отозвать такое письмо нечем. Офис фронту
+   * неизвестен (в ответе входа его нет), поэтому вопрос честно описывает оба
+   * случая, а решает бэкенд по токену.
+   */
   const closeTender = async () => {
-    if (!id) return;
+    if (!id || !tender) return;
+    const bidders = tender.replies.filter((r) => r.amount != null).length;
     if (
-      !confirmOnStand(
-        'Запрос будет закрыт: напоминания подрядчикам по нему больше не уйдут.',
+      !window.confirm(
+        `Закрыть запрос ${tender.origin} → ${tender.destination}?\n\n` +
+          'Напоминания подрядчикам по нему больше не уйдут.\n' +
+          (bidders
+            ? `Подрядчикам, давшим ставку (${bidders}), уйдёт письмо о закрытии; ` +
+              'у московского офиса в нём будет указан лучший полученный тариф.'
+            : 'Ставок нет — писем никому не уйдёт.'),
       )
     )
       return;
