@@ -24,8 +24,11 @@ import {
   CONTACT_CHANNEL_LABELS,
   CARGO_TYPES,
   CargoType,
-  VEHICLE_TYPES,
-  REF_VEHICLE_TYPE,
+  VEHICLE_GROUPS_BY_MODE,
+  REF_TYPES_BY_MODE,
+  GROUPAGE_VEHICLE_TYPE,
+  PACKAGING_TYPES,
+  vehicleTypesForMode,
   LOADING_METHODS,
   INCOTERMS,
   RouteBenchmark,
@@ -53,12 +56,18 @@ const fmtSize = (bytes: number): string =>
 
 type FormState = Omit<
   CreateTenderInput,
-  'weightKg' | 'vehicleCount' | 'cargoValue' | 'selfCost' | 'supplierIds'
+  | 'weightKg'
+  | 'vehicleCount'
+  | 'cargoValue'
+  | 'selfCost'
+  | 'supplierIds'
+  | 'volumeM3'
 > & {
   weightKg: string;
   vehicleCount: string;
   cargoValue: string;
   selfCost: string;
+  volumeM3: string;
   /** Значение <input type="datetime-local"> — местное время без зоны. */
   bidDeadline: string;
 };
@@ -79,6 +88,9 @@ const emptyForm: FormState = {
   hsCodes: '',
   loadingMethod: '',
   weightKg: '',
+  volumeM3: '',
+  packaging: undefined,
+  packagingNote: '',
   exportCustoms: '',
   importCustoms: '',
   incoterms: '',
@@ -92,6 +104,27 @@ const emptyForm: FormState = {
   selfCost: '',
 };
 
+/**
+ * Поля сборного груза держатся за свой вид транспорта.
+ *
+ * Логист выбрал сборный, заполнил объём и упаковку, потом передумал и взял
+ * фуру — объём остался бы в форме и уехал бы подрядчику вместе с кузовом,
+ * у которого объём свой. Поэтому при любой смене вида транспорта поля
+ * сборного либо сохраняются (если он сборным и остался), либо стираются.
+ */
+function groupageReset(
+  vehicleType: string,
+  f: FormState,
+): Pick<FormState, 'vehicleType' | 'volumeM3' | 'packaging' | 'packagingNote'> {
+  const groupage = vehicleType === GROUPAGE_VEHICLE_TYPE;
+  return {
+    vehicleType,
+    volumeM3: groupage ? f.volumeM3 : '',
+    packaging: groupage ? f.packaging : undefined,
+    packagingNote: groupage ? f.packagingNote : '',
+  };
+}
+
 const selectCls =
   'w-full h-8 rounded-md border border-border bg-background px-2 text-sm outline-none';
 
@@ -104,13 +137,22 @@ export default function NewRateRequestPage() {
       // Loading date is intentionally not restored — it's almost always different.
       // Dates are deliberately not restored — they're almost always different,
       // and a stale one would silently go out to contractors.
-      if (saved)
-        return {
+      if (saved) {
+        const draft = {
           ...emptyForm,
           ...JSON.parse(saved),
           loadingDate: '',
           bidDeadline: '',
         };
+        // Списки видов транспорта зависят от типа перевозки, а черновик мог
+        // быть сохранён до этой правки или с другим типом. Форма открылась бы
+        // со значением, которого нет в списке, и бэкенд отверг бы отправку
+        // невнятным 400.
+        const allowed = vehicleTypesForMode(draft.mode ?? 'auto');
+        if (draft.vehicleType && !allowed.includes(draft.vehicleType))
+          draft.vehicleType = '';
+        return draft;
+      }
     } catch {
       /* corrupted draft — start clean */
     }
@@ -164,14 +206,52 @@ export default function NewRateRequestPage() {
 
   const isTemp = form.cargoType === 'температурный';
   const isHazard = form.cargoType === 'опасный';
-  // Температурный груз возит только реф, но сам реф берёт и обычный груз:
-  // под акцизное и генеральное его тоже спрашивают, поэтому в общем списке он есть.
-  const vehicleOptions = isTemp
-    ? [REF_VEHICLE_TYPE]
-    : [...VEHICLE_TYPES, REF_VEHICLE_TYPE];
+  const mode: TenderMode = form.mode ?? 'auto';
+  const isGroupage = form.vehicleType === GROUPAGE_VEHICLE_TYPE;
+
+  /**
+   * Что можно выбрать в «Виде транспорта» при нынешнем типе перевозки.
+   *
+   * Температурный груз сужает список до рефрижераторов этого же типа: у авто
+   * это кузов REF, у моря и железной дороги — рефконтейнер. Сам реф при этом
+   * доступен любому грузу — под акцизный его спрашивают постоянно.
+   */
+  const vehicleGroups = useMemo(() => {
+    const groups = VEHICLE_GROUPS_BY_MODE[mode];
+    if (!isTemp) return groups;
+    const refs = REF_TYPES_BY_MODE[mode];
+    return groups
+      .map((g) => ({ ...g, items: g.items.filter((v) => refs.includes(v)) }))
+      .filter((g) => g.items.length > 0);
+  }, [mode, isTemp]);
 
   const set = (patch: Partial<FormState>) =>
     setForm((f) => ({ ...f, ...patch }));
+
+  /**
+   * Смена типа перевозки. Вид транспорта, который новому типу не подходит,
+   * обнуляется: иначе в морской запрос молча уехала бы фура, а подрядчик
+   * посчитал бы ставку не по тому, что везём.
+   */
+  const setMode = (next: TenderMode) => {
+    setForm((f) => {
+      const allowed = vehicleTypesForMode(next);
+      const keep = f.vehicleType && allowed.includes(f.vehicleType);
+      const vehicleType = keep
+        ? f.vehicleType
+        : f.cargoType === 'температурный'
+          ? REF_TYPES_BY_MODE[next][0]
+          : '';
+      return { ...f, mode: next, ...groupageReset(vehicleType, f) };
+    });
+  };
+
+  /**
+   * Вид транспорта меняется — объём и упаковка живут только у сборного груза.
+   * Не очистив их, мы отправили бы подрядчику объём от прошлого выбора.
+   */
+  const setVehicleType = (vehicleType: string) =>
+    setForm((f) => ({ ...f, ...groupageReset(vehicleType, f) }));
 
   /**
    * Подставляет страну по городу из справочника пунктов — без неё автоподбор
@@ -204,9 +284,9 @@ export default function NewRateRequestPage() {
       // генеральный в запрос уедет рефрижератор, которого логист не выбирал.
       vehicleType:
         cargoType === 'температурный'
-          ? REF_VEHICLE_TYPE
+          ? REF_TYPES_BY_MODE[f.mode ?? 'auto'][0]
           : f.cargoType === 'температурный' &&
-              f.vehicleType === REF_VEHICLE_TYPE
+              REF_TYPES_BY_MODE[f.mode ?? 'auto'].includes(f.vehicleType)
             ? ''
             : f.vehicleType,
       hazardClass: cargoType === 'опасный' ? f.hazardClass : '',
@@ -378,9 +458,20 @@ export default function NewRateRequestPage() {
         cargo: p.cargo ?? f.cargo,
         cargoType: (p.cargoType as CargoType) ?? f.cargoType,
         temperatureRegime: p.temperatureRegime ?? f.temperatureRegime,
-        // Температурный груз возит только реф — держим кузов согласованным.
-        vehicleType:
-          p.cargoType === 'температурный' ? REF_VEHICLE_TYPE : f.vehicleType,
+        // Сделка приносит свой тип перевозки, и прежний кузов может ему не
+        // подходить: сделка по морю с «тент 90м3» из прошлого запроса — это
+        // 400 при отправке. Температурный груз вдобавок сужает выбор до рефа.
+        ...(() => {
+          const nextMode = p.mode ?? f.mode ?? 'auto';
+          const temp = (p.cargoType ?? f.cargoType) === 'температурный';
+          const allowed = vehicleTypesForMode(nextMode);
+          const vehicleType = temp
+            ? REF_TYPES_BY_MODE[nextMode][0]
+            : f.vehicleType && allowed.includes(f.vehicleType)
+              ? f.vehicleType
+              : '';
+          return groupageReset(vehicleType, f);
+        })(),
         weightKg: p.weightKg != null ? String(p.weightKg) : f.weightKg,
         hsCodes: p.hsCodes ?? f.hsCodes,
         vehicleCount:
@@ -420,12 +511,41 @@ export default function NewRateRequestPage() {
     if (isHazard && !form.hazardClass?.trim()) m.push('Класс опасности');
     if (isTemp && !form.temperatureRegime?.trim())
       m.push('Температурный режим');
-    if (!form.vehicleCount || Number(form.vehicleCount) < 1)
-      m.push('Количество ТС');
     if (!form.vehicleType) m.push('Вид транспорта');
+    const groupage = form.vehicleType === GROUPAGE_VEHICLE_TYPE;
+    if (!groupage && (!form.vehicleCount || Number(form.vehicleCount) < 1))
+      m.push('Количество ТС');
     if (!form.weightKg || Number(form.weightKg) <= 0) m.push('Масса брутто');
+    // Сборный груз продаётся по объёму: без него и без упаковки подрядчику
+    // нечего считать, и он всё равно вернётся с вопросом.
+    if (groupage && (!form.volumeM3 || Number(form.volumeM3) <= 0))
+      m.push('Объём');
+    if (groupage && !form.packaging) m.push('Упаковка');
+    if (groupage && form.packaging === 'иная' && !form.packagingNote?.trim())
+      m.push('Описание упаковки');
     return m;
   }, [form, isHazard, isTemp]);
+
+  /**
+   * Короткая сводка для липкой строки: маршрут, перевозка и чем меряется груз.
+   * Пустые части пропускаем — «→ Ташкент» без отправления честнее, чем «— → Ташкент».
+   */
+  const summary = useMemo(() => {
+    const parts: string[] = [];
+    const route = [form.origin.trim(), form.destination.trim()].filter(Boolean);
+    if (route.length) parts.push(route.join(' → '));
+    parts.push(TENDER_MODE_LABELS[mode]);
+    if (form.vehicleType) {
+      parts.push(
+        form.vehicleType === GROUPAGE_VEHICLE_TYPE || !form.vehicleCount
+          ? form.vehicleType
+          : `${form.vehicleType} × ${form.vehicleCount}`,
+      );
+    }
+    if (form.weightKg) parts.push(`${form.weightKg} кг`);
+    if (form.volumeM3) parts.push(`${form.volumeM3} м³`);
+    return parts;
+  }, [form, mode]);
 
   /** Переход ко второму шагу — только на заполненной форме. */
   const goToSuppliers = () => {
@@ -468,10 +588,19 @@ export default function NewRateRequestPage() {
     setSaving(true);
     setError(null);
     try {
+      const groupage = form.vehicleType === GROUPAGE_VEHICLE_TYPE;
       const payload: CreateTenderInput = {
         ...form,
         weightKg: Number(form.weightKg),
-        vehicleCount: Number(form.vehicleCount),
+        // У сборного груза машин нет — есть место в чужой. Ноль или единица
+        // в этом поле читались бы в письме как «одна машина».
+        vehicleCount: groupage ? undefined : Number(form.vehicleCount),
+        volumeM3: groupage && form.volumeM3 ? Number(form.volumeM3) : undefined,
+        packaging: groupage ? form.packaging : undefined,
+        packagingNote:
+          groupage && form.packaging === 'иная'
+            ? form.packagingNote
+            : undefined,
         cargoValue: form.cargoValue ? Number(form.cargoValue) : undefined,
         // Пустая строка из поля «Ставка» не пройдёт валидацию числа на бэке.
         selfCost: form.selfCost ? Number(form.selfCost) : undefined,
@@ -577,6 +706,29 @@ export default function NewRateRequestPage() {
 
       {step === 'form' && (
         <>
+          {/*
+            Строка-итог. Форма длинная, и при прокрутке до таможни логист уже
+            не видит, что он вообще заполняет: отсюда запросы, уехавшие не по
+            тому маршруту. Липкая строка держит перед глазами главное.
+          */}
+          {summary.length > 0 && (
+            <div className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-background/95 backdrop-blur border-b border-border">
+              <div className="flex items-center gap-2 flex-wrap text-xs">
+                {summary.map((part, i) => (
+                  <span key={part} className="flex items-center gap-2">
+                    {i > 0 && <span className="text-muted-foreground">·</span>}
+                    <span className="font-medium">{part}</span>
+                  </span>
+                ))}
+                {missing.length > 0 && (
+                  <span className="ml-auto text-muted-foreground">
+                    не заполнено: {missing.length}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Автозаполнение из сделки: логисту не нужно перебивать руками то,
               что уже заведено в Битриксе. */}
           <Card size="sm">
@@ -679,6 +831,171 @@ export default function NewRateRequestPage() {
                   />
                 </div>
               </div>
+            </CardContent>
+          </Card>
+
+          {/* ── Перевозка ── */}
+          <Card>
+            <CardHeader className="border-b pb-3">
+              <CardTitle className="text-sm">Перевозка</CardTitle>
+            </CardHeader>
+            <CardContent className="pt-1 space-y-3">
+              {/*
+                Тип перевозки стоит первым и определяет остальное: до 21.12.2026
+                он был последним полем карточки, а список кузовов не зависел от
+                него вовсе, и в морской запрос уходила фура.
+              */}
+              <div className="space-y-1.5">
+                <Label>{req('Тип перевозки')}</Label>
+                <div className="flex gap-2 flex-wrap">
+                  {MODES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMode(m)}
+                      className={cn(
+                        'px-3 py-1.5 rounded-lg text-xs font-medium border transition-all',
+                        mode === m
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'border-border text-muted-foreground hover:bg-muted/50',
+                      )}
+                    >
+                      {TENDER_MODE_LABELS[m]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label>{req('Вид транспорта')}</Label>
+                  <select
+                    value={form.vehicleType}
+                    onChange={(e) => setVehicleType(e.target.value)}
+                    className={cn(
+                      selectCls,
+                      invalid(form.vehicleType) && 'border-red-400',
+                    )}
+                  >
+                    <option value="">— выберите —</option>
+                    {vehicleGroups.map((g) => (
+                      <optgroup key={g.label} label={g.label}>
+                        {g.items.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  {isTemp && (
+                    <p className="text-xs text-muted-foreground">
+                      Температурный груз — только рефрижератор.
+                    </p>
+                  )}
+                </div>
+
+                {/* У сборного груза машин нет — есть место в чужой. */}
+                {!isGroupage && (
+                  <div className="space-y-1.5">
+                    <Label>{req('Количество ТС')}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={form.vehicleCount}
+                      onChange={(e) => set({ vehicleCount: e.target.value })}
+                      className={cn(
+                        touched &&
+                          Number(form.vehicleCount) < 1 &&
+                          'border-red-400',
+                      )}
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label>Способ погрузки</Label>
+                  <select
+                    value={form.loadingMethod ?? ''}
+                    onChange={(e) => set({ loadingMethod: e.target.value })}
+                    className={selectCls}
+                  >
+                    <option value="">— не указан —</option>
+                    {LOADING_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/*
+                Объём и упаковка — то, по чему подрядчик считает место в машине.
+                Показываются только у сборного: у кузова и контейнера объём
+                задаёт сам транспорт, и лишние поля там только шум.
+              */}
+              {isGroupage && (
+                <div className="rounded-lg border border-dashed border-border p-3 space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    Сборный груз: подрядчик считает по объёму и упаковке.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>{req('Объём, м³')}</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={form.volumeM3}
+                        onChange={(e) => set({ volumeM3: e.target.value })}
+                        placeholder="12.5"
+                        className={cn(
+                          touched &&
+                            (!form.volumeM3 || Number(form.volumeM3) <= 0) &&
+                            'border-red-400',
+                        )}
+                      />
+                    </div>
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <Label>{req('Упаковка')}</Label>
+                      <div className="flex gap-2 flex-wrap">
+                        {PACKAGING_TYPES.map((pk) => (
+                          <button
+                            key={pk}
+                            type="button"
+                            onClick={() => set({ packaging: pk })}
+                            className={cn(
+                              'px-3 py-1.5 rounded-lg text-xs font-medium border transition-all',
+                              form.packaging === pk
+                                ? 'bg-primary text-primary-foreground border-primary'
+                                : 'border-border text-muted-foreground hover:bg-muted/50',
+                              touched && !form.packaging && 'border-red-400',
+                            )}
+                          >
+                            {pk}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  {/* «Иная» без пояснения подрядчику ничего не говорит. */}
+                  {form.packaging === 'иная' && (
+                    <div className="space-y-1.5">
+                      <Label>{req('Опишите упаковку')}</Label>
+                      <Input
+                        value={form.packagingNote ?? ''}
+                        onChange={(e) => set({ packagingNote: e.target.value })}
+                        placeholder="мягкие биг-бэги на поддонах"
+                        maxLength={300}
+                        className={cn(
+                          invalid(form.packagingNote) && 'border-red-400',
+                        )}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -804,92 +1121,6 @@ export default function NewRateRequestPage() {
                       ))}
                     </select>
                   </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* ── Транспорт ── */}
-          <Card>
-            <CardHeader className="border-b pb-3">
-              <CardTitle className="text-sm">Транспорт</CardTitle>
-            </CardHeader>
-            <CardContent className="pt-1 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1.5">
-                  <Label>{req('Количество ТС')}</Label>
-                  <Input
-                    type="number"
-                    min={1}
-                    value={form.vehicleCount}
-                    onChange={(e) => set({ vehicleCount: e.target.value })}
-                    className={cn(
-                      touched &&
-                        Number(form.vehicleCount) < 1 &&
-                        'border-red-400',
-                    )}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>{req('Вид транспорта')}</Label>
-                  <select
-                    value={form.vehicleType}
-                    onChange={(e) => set({ vehicleType: e.target.value })}
-                    className={cn(
-                      selectCls,
-                      invalid(form.vehicleType) && 'border-red-400',
-                    )}
-                  >
-                    <option value="">— выберите —</option>
-                    {vehicleOptions.map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  {isTemp && (
-                    <p className="text-xs text-muted-foreground">
-                      Для температурного груза доступен только REF.
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Способ погрузки</Label>
-                  <select
-                    value={form.loadingMethod ?? ''}
-                    onChange={(e) => set({ loadingMethod: e.target.value })}
-                    className={selectCls}
-                  >
-                    <option value="">— не указан —</option>
-                    {LOADING_METHODS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>Тип перевозки</Label>
-                <div className="flex gap-2">
-                  {MODES.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() =>
-                        set({ mode: form.mode === m ? undefined : m })
-                      }
-                      className={cn(
-                        'px-3 py-1.5 rounded-lg text-xs font-medium border transition-all',
-                        form.mode === m
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'border-border text-muted-foreground hover:bg-muted/50',
-                      )}
-                    >
-                      {TENDER_MODE_LABELS[m]}
-                    </button>
-                  ))}
                 </div>
               </div>
             </CardContent>

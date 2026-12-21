@@ -731,6 +731,9 @@ export interface TenderDetail {
   hsCodes: string | null;
   loadingMethod: string | null;
   weightKg: string | null;
+  volumeM3: string | null;
+  packaging: string | null;
+  packagingNote: string | null;
   loadingDate: string | null;
   exportCustoms: string | null;
   importCustoms: string | null;
@@ -940,6 +943,80 @@ export const VEHICLE_TYPES = [
 ] as const;
 export const REF_VEHICLE_TYPE = 'REF 90 м3';
 
+/** Морские и железнодорожные контейнеры. Латиница — во всех языках одинаково. */
+export const CONTAINER_TYPES = ["20'DC", "40'DC", "40'HC", "40'REF"] as const;
+export const REF_CONTAINER_TYPE = "40'REF";
+
+/**
+ * Сборный груз — не кузов, а место в чужой машине. У него свои поля (объём и
+ * упаковка), и количество ТС для него не спрашивается.
+ */
+export const GROUPAGE_VEHICLE_TYPE = 'Сборный груз';
+
+export const PACKAGING_TYPES = ['коробочная', 'палетная', 'иная'] as const;
+export type PackagingType = (typeof PACKAGING_TYPES)[number];
+
+type VehicleGroup = { label: string; items: readonly string[] };
+
+/**
+ * Группы видов транспорта. Наборы по типу перевозки и парк подрядчика
+ * собираются из этих же трёх объектов: иначе новое значение добавляют в одно
+ * место и забывают в другом, а подрядчик, который возит контейнеры, не может
+ * об этом заявить.
+ *
+ * Группы нужны и самому списку: четырнадцать строк подряд читаются как свалка.
+ */
+const BODY_GROUP: VehicleGroup = {
+  label: 'Кузова',
+  items: [...VEHICLE_TYPES, REF_VEHICLE_TYPE],
+};
+const CONTAINER_GROUP: VehicleGroup = {
+  label: 'Контейнеры',
+  items: CONTAINER_TYPES,
+};
+const GROUPAGE_GROUP: VehicleGroup = {
+  label: 'Сборный груз',
+  items: [GROUPAGE_VEHICLE_TYPE],
+};
+
+/**
+ * Что показывать в «Виде транспорта» при каждом типе перевозки. Повторяет
+ * MODE_VEHICLE_TYPES бэкенда (tender.dto.ts) — там же стоит проверка, которая
+ * не верит форме.
+ */
+export const VEHICLE_GROUPS_BY_MODE: Record<TenderMode, VehicleGroup[]> = {
+  auto: [BODY_GROUP, CONTAINER_GROUP, GROUPAGE_GROUP],
+  rail: [CONTAINER_GROUP, GROUPAGE_GROUP],
+  sea: [CONTAINER_GROUP, GROUPAGE_GROUP],
+  // Авиа намеренно повторяет автомобильный набор: так было до 21.12.2026, и
+  // заказчик решил авиа не трогать.
+  air: [BODY_GROUP, CONTAINER_GROUP, GROUPAGE_GROUP],
+};
+
+/** Плоский список видов транспорта для типа перевозки. */
+export const vehicleTypesForMode = (mode: TenderMode): string[] =>
+  VEHICLE_GROUPS_BY_MODE[mode].flatMap((g) => [...g.items]);
+
+/** Температурный груз едет рефрижератором — своим на каждый тип перевозки. */
+export const REF_TYPES_BY_MODE: Record<TenderMode, readonly string[]> = {
+  auto: [REF_VEHICLE_TYPE, REF_CONTAINER_TYPE],
+  rail: [REF_CONTAINER_TYPE],
+  sea: [REF_CONTAINER_TYPE],
+  air: [REF_VEHICLE_TYPE, REF_CONTAINER_TYPE],
+};
+
+/** Парк подрядчика: все значения разом, теми же группами, что и в форме. */
+export const VEHICLE_GROUPS_ALL: VehicleGroup[] = [
+  BODY_GROUP,
+  CONTAINER_GROUP,
+  GROUPAGE_GROUP,
+];
+
+/** Весь набор плоским списком — проверка сохранённого черновика. */
+export const ALL_VEHICLE_TYPES: string[] = VEHICLE_GROUPS_ALL.flatMap((g) => [
+  ...g.items,
+]);
+
 export const LOADING_METHODS = ['задняя', 'верхняя', 'боковая'] as const;
 
 export const INCOTERMS = [
@@ -967,11 +1044,16 @@ export interface CreateTenderInput {
   cargoType: CargoType;
   hazardClass?: string;
   temperatureRegime?: string;
-  vehicleCount: number;
+  /** У сборного груза машин нет — поле не отправляется. */
+  vehicleCount?: number;
   vehicleType: string;
   hsCodes: string;
   loadingMethod?: string;
   weightKg: number;
+  /** Только для сборного груза. */
+  volumeM3?: number;
+  packaging?: PackagingType;
+  packagingNote?: string;
   exportCustoms: string;
   importCustoms: string;
   incoterms: string;
