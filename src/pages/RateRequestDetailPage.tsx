@@ -19,6 +19,12 @@ import {
   BarChart3,
   Paperclip,
   Trash2,
+  Search,
+  ShieldCheck,
+  Scale,
+  Truck,
+  FileText,
+  Mail,
 } from 'lucide-react';
 import {
   tenderApi,
@@ -34,8 +40,9 @@ import {
   DECLINE_REASON_LABELS,
   RouteBenchmark,
   TenderBidRow,
+  SupplierRow,
 } from '../lib/api';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { subscribeToTender, getSocket } from '@/lib/socket';
 import SupplierChat from '@/components/SupplierChat';
@@ -187,6 +194,105 @@ function deviationPct(
   return ((price - b.medianPurchase) / b.medianPurchase) * 100;
 }
 
+/** Плитка сводки рассылки. */
+function StatTile({
+  label,
+  value,
+  tone,
+  icon,
+}: {
+  label: string;
+  value: string | number;
+  tone?: string;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-border bg-card px-3 py-2">
+      <div className={cn('text-lg font-semibold leading-tight', tone)}>
+        {value}
+      </div>
+      <div className="flex items-center gap-1 text-[11px] leading-tight text-muted-foreground">
+        {icon}
+        {label}
+      </div>
+    </div>
+  );
+}
+
+/** Строка «подпись — значение» в подробных параметрах запроса. */
+function ParamRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex gap-2 text-xs">
+      <span className="w-40 shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 break-words">{value}</span>
+    </div>
+  );
+}
+
+/**
+ * Исходное сообщение подрядчика отдельным окном.
+ *
+ * Раньше текст раскрывался строкой внутри таблицы и ломал её ширину на длинных
+ * письмах. Текст подрядчика — источник истины по ставке, поэтому показывается
+ * как пришёл, без разбора ИИ.
+ */
+function RawMessageModal({
+  reply,
+  channel,
+  onClose,
+}: {
+  reply: TenderReplyRow;
+  channel?: string;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b bg-card px-5 py-3.5">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold">
+              {reply.supplier.name}
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Как написал подрядчик ·{' '}
+              {new Date(reply.receivedAt).toLocaleString('ru-RU', {
+                timeZone: 'Asia/Tashkent',
+              })}
+              {channel ? ` · ${CHANNEL_LABEL[channel] ?? channel}` : ''}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Закрыть"
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5">
+          <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 text-xs">
+            {reply.rawText}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Кнопка переписки со значком непрочитанного. Значок висит именно на ней, а не
  * отдельной колонкой: логист и так щёлкает сюда, чтобы прочитать, — и после
@@ -236,8 +342,26 @@ export default function RateRequestDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [selectingId, setSelectingId] = useState<string | null>(null);
-  /** Ответ, у которого раскрыт исходный текст сообщения. */
+  /** Ответ, чьё исходное сообщение открыто отдельным окном. */
   const [openRawId, setOpenRawId] = useState<string | null>(null);
+  /** Ответ, у которого раскрыты подробности предложения. */
+  const [openDetailsId, setOpenDetailsId] = useState<string | null>(null);
+  /** Подробные параметры запроса свёрнуты: открывают карточку ради ставок. */
+  const [paramsOpen, setParamsOpen] = useState(false);
+  /** Панель инструментов таблицы ответов. */
+  const [replySearch, setReplySearch] = useState('');
+  const [currencyFilter, setCurrencyFilter] = useState('');
+  const [transitFilter, setTransitFilter] = useState('all');
+  const [replyStatusFilter, setReplyStatusFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('rank');
+  const [onlyPriced, setOnlyPriced] = useState(false);
+  const [onlyCompared, setOnlyCompared] = useState(false);
+  /**
+   * Отмеченные для сравнения. Это только просмотр и к выбору победителя
+   * отношения не имеет: победителя назначает кнопка «Выбрать» через бэкенд,
+   * и он всегда один.
+   */
+  const [compareIds, setCompareIds] = useState<Set<string>>(new Set());
   const [improving, setImproving] = useState(false);
   const [benchmark, setBenchmark] = useState<RouteBenchmark | null>(null);
   /** Подрядчик, с которым открыт чат. */
@@ -263,6 +387,21 @@ export default function RateRequestDetailPage() {
   const attachmentsFailed = (
     location.state as { attachmentsFailed?: string[] } | null
   )?.attachmentsFailed;
+
+  /**
+   * Справочник подрядчиков — только ради страны и надёжности: в ответе тендера
+   * их нет, а решение принимают и по ним. Грузится молча и необязательно:
+   * таблица полностью работает и без него, просто без этих двух полей.
+   */
+  const [directory, setDirectory] = useState<Record<string, SupplierRow>>({});
+  useEffect(() => {
+    tenderApi.suppliers
+      .list()
+      .then((rows) =>
+        setDirectory(Object.fromEntries(rows.map((r) => [r.id, r]))),
+      )
+      .catch(() => undefined);
+  }, []);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -424,7 +563,9 @@ export default function RateRequestDetailPage() {
     const counts = [
       tender.invites.length ? `приглашений: ${tender.invites.length}` : null,
       tender.replies.length ? `ответов: ${tender.replies.length}` : null,
-      tender.attachments?.length ? `файлов: ${tender.attachments.length}` : null,
+      tender.attachments?.length
+        ? `файлов: ${tender.attachments.length}`
+        : null,
     ].filter(Boolean);
     if (
       !window.confirm(
@@ -596,13 +737,164 @@ export default function RateRequestDetailPage() {
     tender.status !== 'cancelled' &&
     !tender.improvementRequestedAt &&
     pricedCount > 1;
-  // Replies ordered by rank (nulls last).
+  // Replies ordered by rank (nulls last). Ранг считает бэкенд — это и есть
+  // порядок по умолчанию, сортировки панели лишь переставляют уже готовый
+  // список и ничего в ранжировании не меняют.
   const replies = [...tender.replies].sort(
     (a, b) => (a.rank ?? 99) - (b.rank ?? 99),
   );
 
+  /** Сколько приглашённых ответили — по подрядчикам, а не по строкам таблицы. */
+  const repliedCount = tender.invites.filter((i) =>
+    tender.replies.some((r) => r.supplierId === i.supplierId),
+  ).length;
+  const awaitingCount = Math.max(0, sentCount - repliedCount);
+  const replyRate =
+    sentCount > 0 ? Math.round((repliedCount / sentCount) * 100) : null;
+  /** Канал, которым подрядчику уходило приглашение, — для окна с сообщением. */
+  const channelOf = (supplierId: string) =>
+    tender.invites.find((i) => i.supplierId === supplierId)?.channel;
+
+  /** Валюты, которые реально встречаются в ответах. */
+  const replyCurrencies = [
+    ...new Set(replies.map((r) => r.currency).filter(Boolean)),
+  ] as string[];
+
+  const visibleReplies = replies
+    .filter((r) => {
+      const q = replySearch.trim().toLowerCase();
+      if (q && !r.supplier.name.toLowerCase().includes(q)) return false;
+      if (currencyFilter && r.currency !== currencyFilter) return false;
+      if (transitFilter === 'known' && r.transitDays == null) return false;
+      if (transitFilter === 'unknown' && r.transitDays != null) return false;
+      if (replyStatusFilter === 'selected' && !r.isSelected) return false;
+      if (replyStatusFilter === 'declined' && r.accepted !== false)
+        return false;
+      if (replyStatusFilter === 'late' && !r.isLate) return false;
+      if (replyStatusFilter === 'ambiguous' && !isAmbiguous(r)) return false;
+      if (onlyPriced && r.amount == null) return false;
+      // Отметки сравнения могли быть сняты — тогда отбор по ним молча
+      // прятал бы вообще всё, а снять его было бы уже нечем.
+      if (onlyCompared && compareIds.size > 0 && !compareIds.has(r.id))
+        return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'price') {
+        // Сравниваем приведённые к валюте тендера суммы: 197 500 CNY и
+        // 31 000 USD без приведения встали бы в обратном порядке. Приведение —
+        // существующая функция comparable, курсы не трогаем.
+        const pa = comparable(a.amount, a.currency, tender.currency);
+        const pb = comparable(b.amount, b.currency, tender.currency);
+        if (pa == null && pb == null) return 0;
+        if (pa == null) return 1;
+        if (pb == null) return -1;
+        return pa - pb;
+      }
+      if (sortBy === 'transit') {
+        const ta = a.transitDays ?? Number.POSITIVE_INFINITY;
+        const tb = b.transitDays ?? Number.POSITIVE_INFINITY;
+        return ta - tb;
+      }
+      if (sortBy === 'reliability') {
+        const ra = directory[a.supplierId]?.scorecard?.reliability ?? -1;
+        const rb = directory[b.supplierId]?.scorecard?.reliability ?? -1;
+        return rb - ra;
+      }
+      return 0;
+    });
+
+  const replyFiltersActive =
+    !!replySearch.trim() ||
+    !!currencyFilter ||
+    transitFilter !== 'all' ||
+    replyStatusFilter !== 'all' ||
+    onlyPriced ||
+    (onlyCompared && compareIds.size > 0);
+
+  const resetReplyFilters = () => {
+    setReplySearch('');
+    setCurrencyFilter('');
+    setTransitFilter('all');
+    setReplyStatusFilter('all');
+    setOnlyPriced(false);
+    setOnlyCompared(false);
+  };
+
+  const toggleCompare = (replyId: string) =>
+    setCompareIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(replyId)) next.delete(replyId);
+      else next.add(replyId);
+      return next;
+    });
+
+  const compared = replies.filter((r) => compareIds.has(r.id));
+
+  /**
+   * Рекомендация ИИ: самого подрядчика выбирает бэкенд
+   * (`recommendedSupplierId`). Здесь только раскладываем по полкам то, что
+   * уже есть в его ответе, — выводы не придумываются.
+   */
+  const recommendedReply =
+    replies.find((r) => r.supplierId === tender.recommendedSupplierId) ?? null;
+  const recommendedComparable = recommendedReply
+    ? comparable(
+        recommendedReply.amount,
+        recommendedReply.currency,
+        tender.currency,
+      )
+    : null;
+  /** Насколько рекомендованный дешевле следующего по приведённой цене. */
+  const recommendedGapPct = (() => {
+    if (!recommendedReply || recommendedComparable == null) return null;
+    const others = replies
+      .filter((r) => r.id !== recommendedReply.id && r.amount != null)
+      .map((r) => comparable(r.amount, r.currency, tender.currency))
+      .filter((v): v is number => v != null && v > 0)
+      .sort((a, b) => a - b);
+    if (others.length === 0 || others[0] <= recommendedComparable) return null;
+    return Math.round(((others[0] - recommendedComparable) / others[0]) * 100);
+  })();
+
+  /** Чем выделяется рекомендованное предложение — только факты из его ответа. */
+  const recommendedPros = recommendedReply
+    ? [
+        recommendedGapPct != null
+          ? `Самая низкая сопоставимая стоимость — на ${recommendedGapPct}% ниже следующего предложения`
+          : null,
+        recommendedReply.rank === 1 ? 'Первое место в ранжировании' : null,
+        recommendedReply.transitDays != null
+          ? `Срок доставки указан: ${recommendedReply.transitDays} дн`
+          : null,
+        recommendedReply.conditions ? 'Условия перевозки приведены' : null,
+      ].filter(Boolean)
+    : [];
+
+  /** На что обратить внимание — тоже из полей ответа, без домыслов. */
+  const recommendedRisks = recommendedReply
+    ? [
+        recommendedReply.isLate ? 'Ставка получена после дедлайна' : null,
+        isAmbiguous(recommendedReply)
+          ? `Названо несколько цен (${recommendedReply.priceOptions!.length}) — условия у них разные`
+          : null,
+        recommendedReply.transitDays == null ? 'Срок доставки не назван' : null,
+        !recommendedReply.conditions ? 'Условия перевозки не описаны' : null,
+        recommendedReply.currency &&
+        tender.currency &&
+        recommendedReply.currency !== tender.currency &&
+        recommendedComparable == null
+          ? 'Курс к валюте запроса неизвестен — сравнить напрямую нельзя'
+          : null,
+        recommendedReply.aiConfidence != null &&
+        Number(recommendedReply.aiConfidence) < 0.7
+          ? 'Разбор сообщения неуверенный — сверьте с исходным текстом'
+          : null,
+      ].filter(Boolean)
+    : [];
+
   return (
-    <div className="space-y-4 max-w-5xl">
+    <div className="w-full space-y-4">
       <button
         onClick={() => navigate('/rate-requests')}
         className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1.5"
@@ -627,203 +919,53 @@ export default function RateRequestDetailPage() {
         </div>
       ) : null}
 
-      {/* Header card */}
-      <Card>
-        <CardContent className="pt-1">
-          <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <MapPin size={16} className="text-primary" />
-                <span className="font-bold text-base">{tender.origin}</span>
+      {/* ── Параметры запроса ── */}
+      <Card className="py-4">
+        <CardContent className="space-y-3 px-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <MapPin size={16} className="shrink-0 text-primary" />
+                <span className="text-base font-bold">{tender.origin}</span>
                 <span className="text-muted-foreground">→</span>
-                <span className="font-bold text-base">
+                <span className="text-base font-bold">
                   {tender.destination}
                 </span>
                 {tender.mode && (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                  <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
                     {TENDER_MODE_LABELS[tender.mode]}
                   </span>
                 )}
                 <span
                   className={cn(
-                    'px-2 py-0.5 rounded-full text-xs font-medium border',
+                    'rounded-full border px-2 py-0.5 text-xs font-medium',
                     st.cls,
                   )}
                 >
                   {st.label}
                 </span>
               </div>
-              <div className="flex gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground flex-wrap">
-                {/* Дата погрузки — @db.Date (UTC-полночь): без timeZone съезжает на день назад */}
-                {tender.loadingDate && (
-                  <span className="flex items-center gap-1">
-                    <Calendar size={11} /> Погрузка:{' '}
-                    {new Date(tender.loadingDate).toLocaleDateString('ru-RU', {
-                      timeZone: 'UTC',
-                    })}
-                  </span>
-                )}
-                {tender.weightKg && (
-                  <span>
-                    ⚖️ {Number(tender.weightKg).toLocaleString('ru-RU')} кг
-                  </span>
-                )}
-                {/* Объём и упаковка есть только у сборных грузов: у старых
-                    запросов и у фур с контейнерами они пустые, и это правда,
-                    а не пробел — поэтому просто не показываются. */}
-                {tender.volumeM3 && (
-                  <span>
-                    📏 {Number(tender.volumeM3).toLocaleString('ru-RU')} м³
-                  </span>
-                )}
-                {tender.cargoType && (
-                  <span>
-                    📦 {tender.cargoType}
-                    {tender.cargo ? ` — ${tender.cargo}` : ''}
-                  </span>
-                )}
-                {tender.hazardClass && (
-                  <span className="text-red-600">☣️ {tender.hazardClass}</span>
-                )}
-                {tender.temperatureRegime && (
-                  <span className="text-sky-600">
-                    🌡 {tender.temperatureRegime}
-                  </span>
-                )}
-                {tender.vehicleType && (
-                  <span>
-                    🚚 {tender.vehicleType}
-                    {tender.vehicleCount ? ` × ${tender.vehicleCount}` : ''}
-                  </span>
-                )}
-                {tender.loadingMethod && <span>↕️ {tender.loadingMethod}</span>}
-                {tender.packaging && (
-                  <span>
-                    🧺 {tender.packaging}
-                    {tender.packagingNote ? ` (${tender.packagingNote})` : ''}
-                  </span>
-                )}
-                {tender.hsCodes && <span>🔢 ТНВЭД: {tender.hsCodes}</span>}
-                {tender.incoterms && <span>📑 {tender.incoterms}</span>}
-                {tender.bidDeadline && (
-                  <span
-                    className={cn(
-                      new Date(tender.bidDeadline) < new Date() &&
-                        'text-red-600',
-                    )}
-                  >
-                    ⏳ приём ставок до:{' '}
-                    {new Date(tender.bidDeadline).toLocaleString('ru-RU', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                )}
-                {tender.cargoValue && (
-                  <span>
-                    💰 {Number(tender.cargoValue).toLocaleString('ru-RU')}{' '}
-                    {tender.currency ?? ''}
-                  </span>
-                )}
-                {tender.exportCustoms && (
-                  <span>🛃 экспорт: {tender.exportCustoms}</span>
-                )}
-                {tender.importCustoms && (
-                  <span>🛃 импорт: {tender.importCustoms}</span>
-                )}
-                {tender.conditions && (
-                  <span className="flex items-center gap-1">
-                    <MessageSquare size={11} /> {tender.conditions}
-                  </span>
-                )}
-                {tender.comment && (
-                  <span className="flex items-center gap-1">
-                    <MessageSquare size={11} /> {tender.comment}
-                  </span>
-                )}
-              </div>
-
-              {/* Файлы с деталями перевозки — уходят каждому подрядчику */}
-              {(tender.attachments?.length || !isSent) && (
-                <div className="flex items-center gap-2 flex-wrap pt-0.5">
-                  {tender.attachments?.map((a) => (
-                    <span
-                      key={a.id}
-                      className="inline-flex items-center gap-1.5 text-xs border rounded-lg pl-2 pr-1 py-1"
-                    >
-                      <Paperclip size={11} className="text-muted-foreground" />
-                      <a
-                        href={tenderApi.tenders.attachmentUrl(a.id)}
-                        className="hover:underline max-w-[220px] truncate"
-                        title={a.name}
-                      >
-                        {a.name}
-                      </a>
-                      {!isSent && (
-                        <button
-                          onClick={() => removeAttachment(a.id)}
-                          className="text-muted-foreground hover:text-foreground px-0.5"
-                          title="Убрать файл"
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  {!isSent && (
-                    <label className="inline-flex items-center gap-1.5 text-xs border rounded-lg px-2 py-1 cursor-pointer hover:bg-muted/50 transition-colors">
-                      {uploading ? (
-                        <Loader2 size={11} className="animate-spin" />
-                      ) : (
-                        <Paperclip size={11} />
-                      )}
-                      Прикрепить файл
-                      <input
-                        type="file"
-                        multiple
-                        className="hidden"
-                        disabled={uploading}
-                        onChange={(e) => {
-                          addAttachments([...(e.target.files ?? [])]);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  )}
+              {(tender.originCountry || tender.destinationCountry) && (
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {tender.originCountry ?? '?'} →{' '}
+                  {tender.destinationCountry ?? '?'}
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               {sendingInBackground && (
-                <span className="text-xs text-muted-foreground flex items-center gap-1.5">
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Loader2 size={12} className="animate-spin" />
                   отправлено {sentCount} из {tender.invites.length}
                 </span>
-              )}
-              {getUser()?.isAdmin && (
-                <button
-                  onClick={removeTender}
-                  disabled={deleting}
-                  title="Стереть запрос насовсем — вместе с приглашениями, ставками и файлами"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 text-red-600 text-xs hover:bg-red-50 disabled:opacity-40 transition-colors"
-                >
-                  {deleting ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : (
-                    <Trash2 size={13} />
-                  )}
-                  Удалить
-                </button>
               )}
               {!isClosed && !decided && (
                 <button
                   onClick={closeTender}
                   disabled={closing}
                   title="Закрыть запрос — напоминания по нему больше не уходят"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs hover:bg-muted/50 disabled:opacity-40 transition-colors"
+                  className="flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs transition-colors hover:bg-muted/50 disabled:opacity-40"
                 >
                   {closing ? (
                     <Loader2 size={13} className="animate-spin" />
@@ -837,7 +979,7 @@ export default function RateRequestDetailPage() {
                 <button
                   onClick={send}
                   disabled={sending}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-40 transition-colors"
+                  className="flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40"
                 >
                   {sending ? (
                     <Loader2 size={13} className="animate-spin" />
@@ -849,131 +991,498 @@ export default function RateRequestDetailPage() {
               )}
             </div>
           </div>
-        </CardContent>
-      </Card>
 
-      {/* Invites / delivery */}
-      <Card>
-        {/* Заголовок — переключатель: список свёрнут, но всё, ради чего в него
-            заглядывают (доставка, ошибки, новые сообщения), видно в сводке. */}
-        <CardHeader
-          className={cn('pb-3', invitesOpen && 'border-b')}
-          onClick={() => setInvitesOpen((v) => !v)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setInvitesOpen((v) => !v);
-            }
-          }}
-        >
-          <CardTitle className="text-sm flex items-center gap-2 cursor-pointer select-none">
-            {invitesOpen ? (
-              <ChevronDown size={14} className="text-muted-foreground" />
-            ) : (
-              <ChevronRight size={14} className="text-muted-foreground" />
+          {/* Главное о перевозке — всегда на виду. */}
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {/* Дата погрузки — @db.Date (UTC-полночь): без timeZone съезжает на день назад */}
+            {tender.loadingDate && (
+              <span className="flex items-center gap-1">
+                <Calendar size={11} /> Погрузка:{' '}
+                {new Date(tender.loadingDate).toLocaleDateString('ru-RU', {
+                  timeZone: 'UTC',
+                })}
+              </span>
             )}
-            Подрядчики ({tender.invites.length})
-            <span className="ml-auto flex items-center gap-2.5 text-xs font-normal">
-              {sentCount > 0 && (
-                <span className="text-muted-foreground">
-                  доставлено {sentCount}
-                </span>
-              )}
-              {/* Ошибки доставки не прячем: именно невидимые ошибки однажды
-                  и создали ощущение, что рассылка «уходит по частям». */}
-              {errorCount > 0 && (
-                <span className="text-red-600 flex items-center gap-1">
-                  <AlertTriangle size={11} /> ошибок {errorCount}
-                </span>
-              )}
-              {unreadTotal > 0 && (
-                <span className="text-blue-600 flex items-center gap-1">
-                  <MessageSquare size={11} /> новых {unreadTotal}
-                </span>
-              )}
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className={cn('pt-0', !invitesOpen && 'hidden')}>
-          <div className="divide-y">
-            {tender.invites.map((inv) => {
-              const d = DELIVERY[inv.deliveryStatus];
-              return (
-                <div
-                  key={inv.id}
-                  className="flex items-center justify-between py-2.5 gap-3"
+            {tender.cargoType && (
+              <span>
+                📦 {tender.cargoType}
+                {tender.cargo ? ` — ${tender.cargo}` : ''}
+              </span>
+            )}
+            {tender.weightKg && (
+              <span>
+                ⚖️ {Number(tender.weightKg).toLocaleString('ru-RU')} кг
+              </span>
+            )}
+            {/* Объём есть только у сборных грузов: у старых запросов и у фур с
+                контейнерами он пуст, и это правда, а не пробел. */}
+            {tender.volumeM3 && (
+              <span>
+                📏 {Number(tender.volumeM3).toLocaleString('ru-RU')} м³
+              </span>
+            )}
+            {tender.vehicleType && (
+              <span className="flex items-center gap-1">
+                <Truck size={11} /> {tender.vehicleType}
+                {tender.vehicleCount ? ` × ${tender.vehicleCount}` : ''}
+              </span>
+            )}
+            {tender.incoterms && <span>📑 {tender.incoterms}</span>}
+            {tender.hazardClass && (
+              <span className="text-red-600">☣️ {tender.hazardClass}</span>
+            )}
+            {tender.temperatureRegime && (
+              <span className="text-sky-600">🌡 {tender.temperatureRegime}</span>
+            )}
+            {tender.bidDeadline && (
+              <span
+                className={cn(
+                  'flex items-center gap-1',
+                  new Date(tender.bidDeadline) < new Date() && 'text-red-600',
+                )}
+              >
+                <Clock size={11} /> приём ставок до:{' '}
+                {new Date(tender.bidDeadline).toLocaleString('ru-RU', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
+          </div>
+
+          {/* Файлы с деталями перевозки — уходят каждому подрядчику */}
+          {(tender.attachments?.length || !isSent) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {tender.attachments?.map((a) => (
+                <span
+                  key={a.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg border py-1 pl-2 pr-1 text-xs"
                 >
-                  <div className="min-w-0">
-                    <span className="text-sm font-medium">
-                      {inv.supplier.name}
-                    </span>
-                    {inv.supplier.telegramUsername && (
-                      <span className="text-xs text-muted-foreground ml-2">
-                        @{inv.supplier.telegramUsername.replace('@', '')}
-                      </span>
-                    )}
-                    {inv.errorMessage && (
-                      <div
-                        className="text-xs text-red-600 flex items-center gap-1 mt-0.5"
-                        title={String(inv.errorMessage)}
-                      >
-                        <AlertTriangle size={11} />
-                        {error_msg(inv.errorMessage)}
-                      </div>
-                    )}
+                  <Paperclip size={11} className="text-muted-foreground" />
+                  <a
+                    href={tenderApi.tenders.attachmentUrl(a.id)}
+                    className="max-w-[220px] truncate hover:underline"
+                    title={a.name}
+                  >
+                    {a.name}
+                  </a>
+                  {!isSent && (
+                    <button
+                      onClick={() => removeAttachment(a.id)}
+                      className="px-0.5 text-muted-foreground hover:text-foreground"
+                      title="Убрать файл"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </span>
+              ))}
+              {!isSent && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition-colors hover:bg-muted/50">
+                  {uploading ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : (
+                    <Paperclip size={11} />
+                  )}
+                  Прикрепить файл
+                  <input
+                    type="file"
+                    multiple
+                    className="hidden"
+                    disabled={uploading}
+                    onChange={(e) => {
+                      addAttachments([...(e.target.files ?? [])]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* Второстепенные параметры — под раскрытием: их читают раз, а место
+              они занимали всегда. */}
+          <div className="border-t pt-2">
+            <button
+              type="button"
+              onClick={() => setParamsOpen((v) => !v)}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {paramsOpen ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              )}
+              Подробные параметры запроса
+            </button>
+            {paramsOpen && (
+              <div className="mt-2.5 grid gap-1.5 lg:grid-cols-2">
+                {tender.hsCodes && (
+                  <ParamRow label="Код ТНВЭД" value={tender.hsCodes} />
+                )}
+                {tender.cargoValue && (
+                  <ParamRow
+                    label="Стоимость груза"
+                    value={money(tender.cargoValue, tender.currency)}
+                  />
+                )}
+                {tender.loadingMethod && (
+                  <ParamRow
+                    label="Способ погрузки"
+                    value={tender.loadingMethod}
+                  />
+                )}
+                {tender.packaging && (
+                  <ParamRow
+                    label="Упаковка"
+                    value={`${tender.packaging}${tender.packagingNote ? ` (${tender.packagingNote})` : ''}`}
+                  />
+                )}
+                {tender.exportCustoms && (
+                  <ParamRow
+                    label="Экспортное оформление"
+                    value={tender.exportCustoms}
+                  />
+                )}
+                {tender.importCustoms && (
+                  <ParamRow
+                    label="Импортное оформление"
+                    value={tender.importCustoms}
+                  />
+                )}
+                {tender.originIndex && (
+                  <ParamRow
+                    label="Индекс отправления"
+                    value={tender.originIndex}
+                  />
+                )}
+                {tender.destinationIndex && (
+                  <ParamRow
+                    label="Индекс назначения"
+                    value={tender.destinationIndex}
+                  />
+                )}
+                {tender.conditions && (
+                  <ParamRow label="Особые условия" value={tender.conditions} />
+                )}
+                {tender.comment && (
+                  <ParamRow label="Комментарий" value={tender.comment} />
+                )}
+                <ParamRow
+                  label="Создан"
+                  value={new Date(tender.createdAt).toLocaleString('ru-RU', {
+                    timeZone: 'Asia/Tashkent',
+                  })}
+                />
+                {tender.closedAt && (
+                  <ParamRow
+                    label="Закрыт"
+                    value={new Date(tender.closedAt).toLocaleString('ru-RU', {
+                      timeZone: 'Asia/Tashkent',
+                    })}
+                  />
+                )}
+
+                {/* Удаление стоит особняком и выглядит скромно: это не рабочее
+                    действие, а крайняя мера, и рядом с «Отправить» ему не место. */}
+                {getUser()?.isAdmin && (
+                  <div className="mt-1 border-t pt-2 lg:col-span-2">
+                    <button
+                      onClick={removeTender}
+                      disabled={deleting}
+                      title="Стереть запрос насовсем — вместе с приглашениями, ставками и файлами"
+                      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-red-600 disabled:opacity-40"
+                    >
+                      {deleting ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={12} />
+                      )}
+                      Удалить запрос насовсем
+                    </button>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0 text-xs">
-                    <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                      {CHANNEL_LABEL[inv.channel] ?? inv.channel}
-                    </span>
-                    {inv.telegramAccount && (
-                      <span className="text-muted-foreground hidden sm:inline">
-                        {inv.telegramAccount.phone}
-                      </span>
-                    )}
-                    {inv.reminderCount > 0 && (
-                      <span className="text-amber-600 flex items-center gap-1">
-                        <Clock size={11} /> {inv.reminderCount}
-                      </span>
-                    )}
-                    <span className={cn('font-medium', d.cls)}>{d.label}</span>
-                    <ChatButton
-                      unread={unread[inv.supplier.id] ?? 0}
-                      onClick={() =>
-                        setChatWith({
-                          id: inv.supplier.id,
-                          name: inv.supplier.name,
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              );
-            })}
-            {tender.invites.length === 0 && (
-              <div className="py-6 text-center text-sm text-muted-foreground">
-                Подрядчики не добавлены
+                )}
               </div>
             )}
           </div>
         </CardContent>
       </Card>
 
-      {/* Replies / ranking */}
-      <Card>
-        <CardHeader className="border-b pb-3">
-          <CardTitle className="text-sm flex items-center gap-2 flex-wrap">
-            Ответы и ставки ({replies.length})
-            {tender.recommendedSupplierId && !awardPending && !decided && (
-              <span className="flex items-center gap-1 text-xs font-normal text-violet-600">
-                <Sparkles size={12} /> ИИ-рекомендация выделена
+      {/* ── Рассылка ── */}
+      <Card className="py-4">
+        <CardContent className="space-y-3 px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Рассылка подрядчикам</h2>
+            {replyRate != null && (
+              <span className="text-xs text-muted-foreground">
+                Ответили {replyRate}% от доставленных
               </span>
             )}
-            <span className="ml-auto flex items-center gap-2">
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+            <StatTile label="Приглашено" value={tender.invites.length} />
+            <StatTile
+              label="Доставлено"
+              value={sentCount}
+              tone="text-green-700"
+            />
+            <StatTile
+              label="Ошибки доставки"
+              value={errorCount}
+              tone={errorCount > 0 ? 'text-red-600' : undefined}
+              icon={errorCount > 0 ? <AlertTriangle size={10} /> : undefined}
+            />
+            <StatTile
+              label="Получено ответов"
+              value={repliedCount}
+              tone="text-primary"
+            />
+            <StatTile label="Ждём ответа" value={awaitingCount} />
+          </div>
+
+          {unreadTotal > 0 && (
+            <div className="flex items-center gap-1.5 text-xs text-blue-600">
+              <MessageSquare size={12} /> Новых сообщений: {unreadTotal}
+            </div>
+          )}
+
+          {/* Список свёрнут: на запросе в полсотни подрядчиков он отодвигал
+              таблицу ответов на две тысячи пикселей вниз, а открывают карточку
+              ради неё. Всё, ради чего в него заглядывают, видно в плитках. */}
+          <div className="border-t pt-2">
+            <button
+              type="button"
+              onClick={() => setInvitesOpen((v) => !v)}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {invitesOpen ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              )}
+              Список подрядчиков ({tender.invites.length})
+            </button>
+
+            {invitesOpen && (
+              <div className="mt-2 divide-y rounded-xl border border-border">
+                {tender.invites.map((inv) => {
+                  const d = DELIVERY[inv.deliveryStatus];
+                  const answered = tender.replies.some(
+                    (r) => r.supplierId === inv.supplierId,
+                  );
+                  return (
+                    <div
+                      key={inv.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-sm font-medium">
+                          {inv.supplier.name}
+                        </span>
+                        {inv.supplier.telegramUsername && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            @{inv.supplier.telegramUsername.replace('@', '')}
+                          </span>
+                        )}
+                        {inv.errorMessage && (
+                          <div
+                            className="mt-0.5 flex items-center gap-1 text-xs text-red-600"
+                            title={String(inv.errorMessage)}
+                          >
+                            <AlertTriangle size={11} />
+                            {error_msg(inv.errorMessage)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3 text-xs">
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                          {CHANNEL_LABEL[inv.channel] ?? inv.channel}
+                        </span>
+                        {inv.telegramAccount && (
+                          <span className="hidden text-muted-foreground sm:inline">
+                            {inv.telegramAccount.phone}
+                          </span>
+                        )}
+                        {inv.sentAt && (
+                          <span className="hidden text-muted-foreground lg:inline">
+                            {new Date(inv.sentAt).toLocaleString('ru-RU', {
+                              timeZone: 'Asia/Tashkent',
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+                        {inv.reminderCount > 0 && (
+                          <span
+                            className="flex items-center gap-1 text-amber-600"
+                            title="Напоминаний отправлено"
+                          >
+                            <Clock size={11} /> {inv.reminderCount}
+                          </span>
+                        )}
+                        <span className={cn('font-medium', d.cls)}>
+                          {d.label}
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5',
+                            answered
+                              ? 'bg-green-50 text-green-700'
+                              : 'bg-muted text-muted-foreground',
+                          )}
+                        >
+                          {answered ? 'ответил' : 'без ответа'}
+                        </span>
+                        <ChatButton
+                          unread={unread[inv.supplier.id] ?? 0}
+                          onClick={() =>
+                            setChatWith({
+                              id: inv.supplier.id,
+                              name: inv.supplier.name,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+                {tender.invites.length === 0 && (
+                  <div className="py-6 text-center text-sm text-muted-foreground">
+                    Подрядчики не добавлены
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ── Рекомендация ИИ ── */}
+      {recommendedReply && !decided && !awardPending && (
+        <Card className="border-violet-200 py-4">
+          <CardContent className="space-y-3 px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-violet-700">
+                <Sparkles size={14} /> Рекомендация ИИ
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  if (openDetailsId === recommendedReply.id) {
+                    setOpenDetailsId(null);
+                    return;
+                  }
+                  // Строка с подробностями живёт в таблице: если отбор её
+                  // прячет, кнопка выглядела бы неработающей.
+                  if (!visibleReplies.some((x) => x.id === recommendedReply.id))
+                    resetReplyFilters();
+                  setOpenDetailsId(recommendedReply.id);
+                }}
+                className="text-xs text-violet-700 hover:underline"
+              >
+                Подробности предложения
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span className="text-sm font-semibold">
+                {recommendedReply.supplier.name}
+              </span>
+              <span className="text-base font-bold">
+                {money(recommendedReply.amount, recommendedReply.currency)}
+              </span>
+              {recommendedComparable != null &&
+                recommendedReply.currency !== tender.currency && (
+                  <span className="text-xs text-muted-foreground">
+                    ≈{' '}
+                    {money(Math.round(recommendedComparable), tender.currency)}
+                  </span>
+                )}
+              <span className="text-xs text-muted-foreground">
+                {recommendedReply.transitDays != null
+                  ? `${recommendedReply.transitDays} дн в пути`
+                  : 'срок не указан'}
+              </span>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  Чем выделяется
+                </div>
+                {recommendedPros.length > 0 ? (
+                  <ul className="mt-1 space-y-0.5 text-xs">
+                    {recommendedPros.map((p) => (
+                      <li key={String(p)} className="flex gap-1.5">
+                        <CheckCircle2
+                          size={12}
+                          className="mt-0.5 shrink-0 text-green-600"
+                        />
+                        {p}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Преимуществ по заполненным полям не видно.
+                  </p>
+                )}
+              </div>
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  На что обратить внимание
+                </div>
+                {recommendedRisks.length > 0 ? (
+                  <ul className="mt-1 space-y-0.5 text-xs">
+                    {recommendedRisks.map((p) => (
+                      <li key={String(p)} className="flex gap-1.5">
+                        <AlertTriangle
+                          size={12}
+                          className="mt-0.5 shrink-0 text-amber-600"
+                        />
+                        {p}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Замечаний по заполненным полям нет.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <p className="border-t pt-2 text-[11px] text-muted-foreground">
+              Подрядчика выбирает ранжирование на сервере; перечисленное выше —
+              факты из его ответа, а не отдельное мнение модели. Процент у
+              ответов — уверенность разбора сообщения, а не надёжность
+              подрядчика.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ── Ответы и ставки ── */}
+      <Card className="py-4">
+        <CardContent className="space-y-3 px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold">
+              Ответы и ставки ({replies.length})
+            </h2>
+            {visibleReplies.length !== replies.length && (
+              <span className="text-xs text-muted-foreground">
+                показано {visibleReplies.length}
+              </span>
+            )}
+            <span className="ml-auto flex flex-wrap items-center gap-2">
               {tender.improvementRequestedAt && (
-                <span className="text-xs font-normal text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   Торг проведён
                   {tender.improvementDeadline
                     ? ` · до ${new Date(tender.improvementDeadline).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
@@ -985,7 +1494,7 @@ export default function RateRequestDetailPage() {
                   onClick={requestImprovement}
                   disabled={improving}
                   title="Тем, кто дороже лидера, уйдёт «готовы улучшить?». Лидера не трогаем. Раунд один."
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border border-border hover:bg-primary hover:text-primary-foreground hover:border-primary disabled:opacity-40 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-40"
                 >
                   {improving ? (
                     <Loader2 size={12} className="animate-spin" />
@@ -996,9 +1505,10 @@ export default function RateRequestDetailPage() {
                 </button>
               )}
             </span>
-          </CardTitle>
+          </div>
+
           {awardPending && (
-            <p className="text-xs text-violet-700 mt-1.5">
+            <p className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-700">
               Предложение отправлено победителю. Остальным ничего не сообщаем,
               пока он не подтвердит
               {tender.awardDeadline
@@ -1007,9 +1517,10 @@ export default function RateRequestDetailPage() {
               .
             </p>
           )}
+
           {/* Рыночный ориентир: всегда с размером выборки, чтобы не выглядеть точнее, чем есть. */}
           {benchmark && (
-            <div className="mt-2 flex items-start gap-1.5 text-xs">
+            <div className="flex items-start gap-1.5 text-xs">
               <BarChart3
                 size={12}
                 className="mt-0.5 shrink-0 text-muted-foreground"
@@ -1053,39 +1564,269 @@ export default function RateRequestDetailPage() {
               )}
             </div>
           )}
-        </CardHeader>
-        <CardContent className="pt-0 px-0">
+
+          {/* Панель инструментов */}
+          {replies.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+              <div className="relative min-w-[13rem] flex-1">
+                <Search
+                  size={13}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                />
+                <input
+                  value={replySearch}
+                  onChange={(e) => setReplySearch(e.target.value)}
+                  placeholder="Поиск подрядчика"
+                  className="h-9 w-full rounded-lg border border-border bg-background pl-8 pr-2.5 text-sm outline-none transition-colors focus-visible:border-ring"
+                />
+              </div>
+              {replyCurrencies.length > 1 && (
+                <select
+                  value={currencyFilter}
+                  onChange={(e) => setCurrencyFilter(e.target.value)}
+                  className="h-9 rounded-lg border border-border bg-background px-2 text-xs outline-none"
+                  title="Валюта ставки"
+                >
+                  <option value="">Все валюты</option>
+                  {replyCurrencies.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                value={transitFilter}
+                onChange={(e) => setTransitFilter(e.target.value)}
+                className="h-9 rounded-lg border border-border bg-background px-2 text-xs outline-none"
+                title="Срок доставки"
+              >
+                <option value="all">Любой срок</option>
+                <option value="known">Срок указан</option>
+                <option value="unknown">Срок не указан</option>
+              </select>
+              <select
+                value={replyStatusFilter}
+                onChange={(e) => setReplyStatusFilter(e.target.value)}
+                className="h-9 rounded-lg border border-border bg-background px-2 text-xs outline-none"
+                title="Статус ответа"
+              >
+                <option value="all">Любой статус</option>
+                <option value="selected">Выбран</option>
+                <option value="declined">Отказ</option>
+                <option value="late">После дедлайна</option>
+                <option value="ambiguous">Несколько цен</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="h-9 rounded-lg border border-border bg-background px-2 text-xs outline-none"
+                title="Порядок строк"
+              >
+                <option value="rank">По рангу (сервер)</option>
+                <option value="price">По сопоставимой цене</option>
+                <option value="transit">По сроку доставки</option>
+                <option value="reliability">По надёжности</option>
+              </select>
+              <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  className="accent-primary"
+                  checked={onlyPriced}
+                  onChange={(e) => setOnlyPriced(e.target.checked)}
+                />
+                только с ценой
+              </label>
+              {compareIds.size > 0 && (
+                <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    className="accent-primary"
+                    checked={onlyCompared}
+                    onChange={(e) => setOnlyCompared(e.target.checked)}
+                  />
+                  только отмеченные ({compareIds.size})
+                </label>
+              )}
+              {replyFiltersActive && (
+                <button
+                  type="button"
+                  onClick={resetReplyFilters}
+                  className="text-xs text-muted-foreground hover:text-foreground"
+                >
+                  сбросить
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Сравнение отмеченных предложений */}
+          {compared.length >= 2 && (
+            <div className="overflow-x-auto rounded-xl border border-border">
+              <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium">
+                  <Scale size={12} className="text-primary" /> Сравнение (
+                  {compared.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompareIds(new Set());
+                    setOnlyCompared(false);
+                  }}
+                  className="text-xs text-muted-foreground hover:text-foreground"
+                >
+                  снять отметки
+                </button>
+              </div>
+              <table className="w-full text-xs">
+                <tbody className="divide-y">
+                  {(
+                    [
+                      [
+                        'Подрядчик',
+                        (r: TenderReplyRow) => (
+                          <span className="font-medium">{r.supplier.name}</span>
+                        ),
+                      ],
+                      [
+                        'Стоимость',
+                        (r: TenderReplyRow) => (
+                          <span className="font-semibold">
+                            {money(r.amount, r.currency)}
+                          </span>
+                        ),
+                      ],
+                      [
+                        'Сопоставимая',
+                        (r: TenderReplyRow) => {
+                          const c = comparable(
+                            r.amount,
+                            r.currency,
+                            tender.currency,
+                          );
+                          return c == null ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            `≈ ${money(Math.round(c), tender.currency)}`
+                          );
+                        },
+                      ],
+                      [
+                        'Срок доставки',
+                        (r: TenderReplyRow) =>
+                          r.transitDays != null
+                            ? `${r.transitDays} дн`
+                            : 'не указан',
+                      ],
+                      [
+                        'База цены',
+                        (r: TenderReplyRow) =>
+                          r.priceBasis
+                            ? PRICE_BASIS_LABELS[r.priceBasis]
+                            : 'не указана',
+                      ],
+                      [
+                        'Вариантов цены',
+                        (r: TenderReplyRow) =>
+                          String(r.priceOptions?.length ?? 1),
+                      ],
+                      [
+                        'Условия',
+                        (r: TenderReplyRow) => r.conditions || 'не описаны',
+                      ],
+                      [
+                        'Риски',
+                        (r: TenderReplyRow) =>
+                          [
+                            r.isLate ? 'после дедлайна' : null,
+                            isAmbiguous(r) ? 'несколько цен' : null,
+                            r.accepted === false ? 'отказ' : null,
+                          ]
+                            .filter(Boolean)
+                            .join(', ') || 'нет',
+                      ],
+                    ] as [string, (r: TenderReplyRow) => React.ReactNode][]
+                  ).map(([label, render]) => (
+                    <tr key={label}>
+                      <th className="w-36 bg-muted/20 px-3 py-2 text-left align-top font-medium text-muted-foreground">
+                        {label}
+                      </th>
+                      {compared.map((r) => (
+                        <td
+                          key={r.id}
+                          className="min-w-[11rem] px-3 py-2 align-top"
+                        >
+                          {render(r)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {replies.length === 0 ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
               Ответов пока нет — придут из Telegram
             </div>
+          ) : visibleReplies.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+              Под эти условия ни один ответ не подходит
+              <div className="mt-2">
+                <button
+                  type="button"
+                  onClick={resetReplyFilters}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Сбросить фильтры
+                </button>
+              </div>
+            </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/30 text-xs text-muted-foreground">
-                    <th className="px-4 py-2 text-left font-medium">#</th>
-                    <th className="px-4 py-2 text-left font-medium">
+            <div
+              className={cn(
+                '-mx-5 overflow-x-auto',
+                // Шапка прилипает только там, где есть к чему прилипать:
+                // на длинном списке включаем собственную прокрутку таблицы.
+                visibleReplies.length > 10 && 'max-h-[70vh] overflow-y-auto',
+              )}
+            >
+              <table className="w-full min-w-[60rem] text-sm">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b bg-muted text-xs text-muted-foreground">
+                    <th className="w-10 px-2 py-2 text-center font-medium">
+                      <span title="Отметить для сравнения">
+                        <Scale size={12} className="mx-auto" />
+                      </span>
+                    </th>
+                    <th className="w-10 px-2 py-2 text-left font-medium">#</th>
+                    <th className="px-3 py-2 text-left font-medium">
                       Подрядчик
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">Цена</th>
-                    <th className="px-4 py-2 text-right font-medium">
-                      Сравнимая
+                    <th className="px-3 py-2 text-right font-medium">
+                      Стоимость
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">Срок</th>
-                    <th className="px-4 py-2 text-left font-medium hidden md:table-cell">
-                      Условия
+                    <th className="px-3 py-2 text-right font-medium">
+                      Сопоставимая
                     </th>
-                    <th className="px-4 py-2 text-center font-medium">ИИ</th>
-                    <th className="px-4 py-2 text-right font-medium"></th>
+                    <th className="px-3 py-2 text-right font-medium">Срок</th>
+                    <th className="px-3 py-2 text-left font-medium">Условия</th>
+                    <th className="px-3 py-2 text-center font-medium">
+                      ИИ-разбор
+                    </th>
+                    <th className="px-3 py-2 text-right font-medium">
+                      Действия
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {replies.map((r) => {
+                  {visibleReplies.map((r) => {
                     const recommended =
                       tender.recommendedSupplierId === r.supplierId;
                     const ambiguous = isAmbiguous(r);
-                    const open = openRawId === r.id;
+                    const detailsOpen = openDetailsId === r.id;
                     const conv = comparable(
                       r.amount,
                       r.currency,
@@ -1096,19 +1837,33 @@ export default function RateRequestDetailPage() {
                       tender.currency &&
                       r.currency !== tender.currency
                     );
+                    const dir = directory[r.supplierId];
+                    const trail = priceTrail(tender.bids ?? [], r.supplierId);
+                    const dev = deviationPct(r, tender.currency, benchmark);
                     return (
                       <Fragment key={r.id}>
                         <tr
                           className={cn(
+                            'transition-colors hover:bg-muted/30',
                             recommended && !decided && 'bg-violet-50/50',
                             r.isSelected && 'bg-green-50/60',
+                            compareIds.has(r.id) && 'bg-primary/5',
                           )}
                         >
-                          <td className="px-4 py-3 text-muted-foreground">
+                          <td className="px-2 py-3 text-center align-top">
+                            <input
+                              type="checkbox"
+                              className="accent-primary"
+                              checked={compareIds.has(r.id)}
+                              onChange={() => toggleCompare(r.id)}
+                              title="Отметить для сравнения (на выбор победителя не влияет)"
+                            />
+                          </td>
+                          <td className="px-2 py-3 align-top text-muted-foreground">
                             {r.rank ?? '—'}
                           </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-1.5">
+                          <td className="px-3 py-3 align-top">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium">
                                 {r.supplier.name}
                               </span>
@@ -1122,26 +1877,48 @@ export default function RateRequestDetailPage() {
                                 <Trophy size={12} className="text-green-600" />
                               )}
                               {r.isLate && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
                                   после дедлайна
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                              {dir?.country && <span>{dir.country}</span>}
+                              {channelOf(r.supplierId) && (
+                                <span>
+                                  {CHANNEL_LABEL[channelOf(r.supplierId)!] ??
+                                    channelOf(r.supplierId)}
+                                </span>
+                              )}
+                              {dir?.scorecard?.reliability != null && (
+                                <span
+                                  className="inline-flex items-center gap-0.5"
+                                  title="Надёжность подрядчика по истории запросов"
+                                >
+                                  <ShieldCheck size={10} />
+                                  {dir.scorecard.reliability}
+                                </span>
+                              )}
+                              {dir?.scorecard?.wins != null &&
+                                dir.scorecard.wins > 0 && (
+                                  <span>перевозок {dir.scorecard.wins}</span>
+                                )}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
                               {r.accepted === false && (
                                 <span className="text-xs text-red-500">
                                   отказ
                                 </span>
                               )}
                               {r.declineReason && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-red-50 text-red-700 border border-red-200">
+                                <span className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] text-red-700">
                                   {DECLINE_REASON_LABELS[r.declineReason]}
                                 </span>
                               )}
                               {r.awardStatus && (
                                 <span
                                   className={cn(
-                                    'px-1.5 py-0.5 rounded text-[10px] font-medium border',
+                                    'rounded border px-1.5 py-0.5 text-[10px] font-medium',
                                     AWARD_BADGE[r.awardStatus],
                                   )}
                                 >
@@ -1151,118 +1928,94 @@ export default function RateRequestDetailPage() {
                             </div>
                             {/* Источник истины — исходное сообщение подрядчика. */}
                             <button
-                              onClick={() => setOpenRawId(open ? null : r.id)}
+                              onClick={() => setOpenRawId(r.id)}
                               className="mt-1 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
                             >
-                              {open ? (
-                                <ChevronDown size={11} />
-                              ) : (
-                                <ChevronRight size={11} />
-                              )}{' '}
-                              исходное сообщение
+                              <Mail size={11} /> Исходное сообщение
                             </button>
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap">
-                            <div className="font-semibold">
+
+                          <td className="whitespace-nowrap px-3 py-3 text-right align-top">
+                            <div className="text-base font-semibold">
                               {money(r.amount, r.currency)}
                             </div>
-                            {/* Динамика торга: без неё прежняя цена исчезала при
-                                новой ставке и экономия была не видна. */}
-                            {(() => {
-                              const trail = priceTrail(
-                                tender.bids ?? [],
-                                r.supplierId,
-                              );
-                              if (trail.length < 2) return null;
-                              const first = trail[0];
-                              const last = trail[trail.length - 1];
-                              const down = last.amount < first.amount;
-                              return (
-                                <div
-                                  className="text-[11px] text-muted-foreground"
-                                  title={`Все присланные ставки: ${trail
-                                    .map((t) =>
-                                      Number(t.amount).toLocaleString('ru-RU'),
-                                    )
-                                    .join(' → ')}`}
-                                >
-                                  было{' '}
-                                  {Number(first.amount).toLocaleString('ru-RU')}
-                                  {trail.length > 2 &&
-                                    ` (ставок: ${trail.length})`}
-                                  {down && (
-                                    <span className="text-green-700 font-medium">
-                                      {' '}
-                                      −
-                                      {Math.round(
-                                        ((first.amount - last.amount) /
-                                          first.amount) *
-                                          100,
-                                      )}
-                                      %
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })()}
                             {r.priceBasis && (
                               <div className="text-[11px] text-muted-foreground">
                                 {PRICE_BASIS_LABELS[r.priceBasis]}
                               </div>
                             )}
+                            {/* Динамика торга: без неё прежняя цена исчезала при
+                                новой ставке и экономия была не видна. */}
+                            {trail.length >= 2 &&
+                              (() => {
+                                const first = trail[0];
+                                const last = trail[trail.length - 1];
+                                const down = last.amount < first.amount;
+                                return (
+                                  <div
+                                    className="text-[11px] text-muted-foreground"
+                                    title={`Все присланные ставки: ${trail
+                                      .map((t) =>
+                                        Number(t.amount).toLocaleString(
+                                          'ru-RU',
+                                        ),
+                                      )
+                                      .join(' → ')}`}
+                                  >
+                                    было{' '}
+                                    {Number(first.amount).toLocaleString(
+                                      'ru-RU',
+                                    )}
+                                    {trail.length > 2 &&
+                                      ` (ставок: ${trail.length})`}
+                                    {down && (
+                                      <span className="font-medium text-green-700">
+                                        {' '}
+                                        −
+                                        {Math.round(
+                                          ((first.amount - last.amount) /
+                                            first.amount) *
+                                            100,
+                                        )}
+                                        %
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             {/* Отклонение от рыночного ориентира — только заметное (≥15%). */}
-                            {(() => {
-                              const dev = deviationPct(
-                                r,
-                                tender.currency,
-                                benchmark,
-                              );
-                              if (dev == null || Math.abs(dev) < 15)
-                                return null;
-                              const above = dev > 0;
-                              return (
-                                <div
-                                  className={cn(
-                                    'text-[11px] font-medium',
-                                    above ? 'text-amber-700' : 'text-green-700',
-                                  )}
-                                  title={`Медиана закупок по маршруту: ${money(benchmark?.medianPurchase ?? null, benchmark?.currency ?? null)}`}
-                                >
-                                  {above ? '↑ выше' : '↓ ниже'} ориентира на{' '}
-                                  {Math.abs(Math.round(dev))}%
-                                </div>
-                              );
-                            })()}
-                            {/* Несколько цен при разных условиях — выбор за логистом, не за ИИ. */}
-                            {ambiguous && (
-                              <div className="mt-1 text-[11px] text-amber-700 text-left inline-block">
-                                <span className="inline-flex items-center gap-1 font-medium">
-                                  <AlertTriangle size={11} /> вариантов:{' '}
-                                  {r.priceOptions!.length}
-                                </span>
-                                <ul className="mt-0.5 space-y-0.5">
-                                  {r.priceOptions!.map((o, i) => (
-                                    <li key={i}>
-                                      {money(
-                                        o.amount,
-                                        o.currency ?? r.currency,
-                                      )}
-                                      {o.basis
-                                        ? ` — ${PRICE_BASIS_LABELS[o.basis]}`
-                                        : o.label
-                                          ? ` — ${o.label}`
-                                          : ''}
-                                    </li>
-                                  ))}
-                                </ul>
+                            {dev != null && Math.abs(dev) >= 15 && (
+                              <div
+                                className={cn(
+                                  'text-[11px] font-medium',
+                                  dev > 0 ? 'text-amber-700' : 'text-green-700',
+                                )}
+                                title={`Медиана закупок по маршруту: ${money(benchmark?.medianPurchase ?? null, benchmark?.currency ?? null)}`}
+                              >
+                                {dev > 0 ? '↑ выше' : '↓ ниже'} ориентира на{' '}
+                                {Math.abs(Math.round(dev))}%
                               </div>
                             )}
+                            {/* Несколько цен при разных условиях — выбор за логистом, не за ИИ. */}
+                            {ambiguous && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenDetailsId(detailsOpen ? null : r.id)
+                                }
+                                className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 hover:underline"
+                              >
+                                <AlertTriangle size={11} /> вариантов:{' '}
+                                {r.priceOptions!.length}
+                              </button>
+                            )}
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap text-xs">
+
+                          <td className="whitespace-nowrap px-3 py-3 text-right align-top text-xs">
                             {!crossCurrency ? (
                               <span className="text-muted-foreground">—</span>
                             ) : conv != null ? (
-                              <span title="Приведено к валюте тендера по справочному курсу">
+                              <span title="Приведено к валюте запроса по справочному курсу">
                                 ≈ {money(Math.round(conv), tender.currency)}
                               </span>
                             ) : (
@@ -1271,7 +2024,8 @@ export default function RateRequestDetailPage() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap">
+
+                          <td className="whitespace-nowrap px-3 py-3 text-right align-top">
                             {r.transitDays != null ? (
                               `${r.transitDays} дн`
                             ) : r.clarifyAskedAt ? (
@@ -1282,62 +2036,182 @@ export default function RateRequestDetailPage() {
                                 запросили
                               </span>
                             ) : (
+                              <span className="text-xs text-muted-foreground">
+                                Не указан
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="px-3 py-3 align-top text-xs text-muted-foreground">
+                            {r.conditions ? (
+                              <>
+                                <div className="line-clamp-2 max-w-[22rem]">
+                                  {r.conditions}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenDetailsId(detailsOpen ? null : r.id)
+                                  }
+                                  className="mt-0.5 inline-flex items-center gap-1 text-[11px] hover:text-foreground"
+                                >
+                                  {detailsOpen ? (
+                                    <ChevronDown size={11} />
+                                  ) : (
+                                    <ChevronRight size={11} />
+                                  )}
+                                  {detailsOpen ? 'свернуть' : 'подробнее'}
+                                </button>
+                              </>
+                            ) : (
                               '—'
                             )}
                           </td>
-                          <td className="px-4 py-3 hidden md:table-cell text-xs text-muted-foreground max-w-[220px] truncate">
-                            {r.conditions ?? '—'}
-                          </td>
-                          <td className="px-4 py-3 text-center text-xs text-muted-foreground">
-                            {r.aiConfidence != null
-                              ? `${Math.round(Number(r.aiConfidence) * 100)}%`
-                              : '—'}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            {r.isSelected ? (
-                              <span className="inline-flex items-center gap-1 text-xs text-green-700 font-medium">
-                                <CheckCircle2 size={13} /> Выбран
-                              </span>
-                            ) : !decided && !awardPending ? (
-                              <button
-                                onClick={() => select(r.supplierId)}
-                                disabled={selectingId != null}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-border hover:bg-primary hover:text-primary-foreground hover:border-primary disabled:opacity-40 transition-colors"
+
+                          <td className="px-3 py-3 text-center align-top text-xs">
+                            {r.aiConfidence != null ? (
+                              <span
+                                className="text-muted-foreground"
+                                title="Уверенность разбора сообщения, а не надёжность подрядчика"
                               >
-                                {selectingId === r.supplierId ? (
-                                  <Loader2 size={12} className="animate-spin" />
-                                ) : (
-                                  <Trophy size={12} />
-                                )}
-                                Выбрать
-                              </button>
-                            ) : null}
-                            <ChatButton
-                              unread={unread[r.supplierId] ?? 0}
-                              className="ml-2 align-middle"
-                              onClick={() =>
-                                setChatWith({
-                                  id: r.supplierId,
-                                  name: r.supplier.name,
-                                })
-                              }
-                            />
+                                {Math.round(Number(r.aiConfidence) * 100)}%
+                              </span>
+                            ) : (
+                              <span
+                                className="text-muted-foreground"
+                                title="Сообщение не разбиралось ИИ"
+                              >
+                                нет разбора
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="px-3 py-3 text-right align-top">
+                            <div className="flex items-center justify-end gap-2">
+                              {r.isSelected ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-green-700">
+                                  <CheckCircle2 size={13} /> Выбрано
+                                </span>
+                              ) : !decided && !awardPending ? (
+                                <button
+                                  onClick={() => select(r.supplierId)}
+                                  disabled={selectingId != null}
+                                  title="Подрядчику уйдёт запрос подтверждения перевозки"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-40"
+                                >
+                                  {selectingId === r.supplierId ? (
+                                    <Loader2
+                                      size={12}
+                                      className="animate-spin"
+                                    />
+                                  ) : (
+                                    <Trophy size={12} />
+                                  )}
+                                  Выбрать
+                                </button>
+                              ) : null}
+                              <ChatButton
+                                unread={unread[r.supplierId] ?? 0}
+                                onClick={() =>
+                                  setChatWith({
+                                    id: r.supplierId,
+                                    name: r.supplier.name,
+                                  })
+                                }
+                              />
+                            </div>
                           </td>
                         </tr>
-                        {open && (
+
+                        {detailsOpen && (
                           <tr className="bg-muted/20">
-                            <td />
-                            <td colSpan={7} className="px-4 py-3">
-                              <div className="text-[11px] text-muted-foreground mb-1">
-                                Как написал подрядчик ·{' '}
-                                {new Date(r.receivedAt).toLocaleString(
-                                  'ru-RU',
-                                  { timeZone: 'Asia/Tashkent' },
-                                )}
+                            <td colSpan={9} className="px-5 py-3">
+                              <div className="grid gap-4 lg:grid-cols-2">
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                                    Условия перевозки, как их назвал подрядчик
+                                  </div>
+                                  <p className="whitespace-pre-wrap break-words text-xs">
+                                    {r.conditions || 'Условия не описаны.'}
+                                  </p>
+                                  {r.clarifyAskedAt && (
+                                    <p className="text-[11px] text-amber-700">
+                                      Дозапрос отправлен{' '}
+                                      {new Date(
+                                        r.clarifyAskedAt,
+                                      ).toLocaleString('ru-RU', {
+                                        timeZone: 'Asia/Tashkent',
+                                      })}
+                                      {r.clarifyCount > 1
+                                        ? ` (раз: ${r.clarifyCount})`
+                                        : ''}
+                                      .
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                                    Цены и база
+                                  </div>
+                                  <ul className="space-y-0.5 text-xs">
+                                    {(r.priceOptions?.length
+                                      ? r.priceOptions
+                                      : [
+                                          {
+                                            amount: r.amount,
+                                            currency: r.currency,
+                                            basis: r.priceBasis,
+                                            label: null,
+                                          },
+                                        ]
+                                    ).map((o, k) => (
+                                      <li key={k}>
+                                        {money(
+                                          o.amount,
+                                          o.currency ?? r.currency,
+                                        )}
+                                        {o.basis
+                                          ? ` — ${PRICE_BASIS_LABELS[o.basis]}`
+                                          : o.label
+                                            ? ` — ${o.label}`
+                                            : ''}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                  {trail.length >= 2 && (
+                                    <p className="text-[11px] text-muted-foreground">
+                                      История ставок:{' '}
+                                      {trail
+                                        .map((t) =>
+                                          Number(t.amount).toLocaleString(
+                                            'ru-RU',
+                                          ),
+                                        )
+                                        .join(' → ')}
+                                    </p>
+                                  )}
+                                  <p className="text-[11px] text-muted-foreground">
+                                    Ответ получен{' '}
+                                    {new Date(r.receivedAt).toLocaleString(
+                                      'ru-RU',
+                                      { timeZone: 'Asia/Tashkent' },
+                                    )}
+                                    .{' '}
+                                    {r.aiConfidence != null
+                                      ? `Уверенность разбора ${Math.round(Number(r.aiConfidence) * 100)}% — это про чтение сообщения, а не про подрядчика.`
+                                      : 'Сообщение не разбиралось ИИ.'}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenRawId(r.id)}
+                                    className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                                  >
+                                    <FileText size={11} /> Открыть исходное
+                                    сообщение
+                                  </button>
+                                </div>
                               </div>
-                              <pre className="whitespace-pre-wrap break-words text-xs bg-background border rounded-lg p-3">
-                                {r.rawText}
-                              </pre>
                             </td>
                           </tr>
                         )}
@@ -1350,6 +2224,20 @@ export default function RateRequestDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Исходное сообщение подрядчика отдельным окном */}
+      {openRawId &&
+        (() => {
+          const r = replies.find((x) => x.id === openRawId);
+          if (!r) return null;
+          return (
+            <RawMessageModal
+              reply={r}
+              channel={channelOf(r.supplierId)}
+              onClose={() => setOpenRawId(null)}
+            />
+          );
+        })()}
 
       {/* Messages drawer */}
       {chatWith && id && (
