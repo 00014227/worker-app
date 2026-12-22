@@ -24,6 +24,9 @@ import {
   Trash2,
   EyeOff,
   X,
+  ChevronDown,
+  Truck,
+  Building2,
 } from 'lucide-react';
 import {
   tenderApi,
@@ -36,6 +39,7 @@ import {
   ContactLanguage,
   CONTACT_LANGUAGE_LABELS,
   DuplicateSupplierMatch,
+  SupplierScorecard,
   VEHICLE_GROUPS_ALL,
 } from '../lib/api';
 import { Input } from '@/components/ui/input';
@@ -596,6 +600,16 @@ function reliabilityCls(score: number): string {
   if (score >= 80) return 'bg-green-50 text-green-700 border-green-200';
   if (score >= 50) return 'bg-amber-50 text-amber-700 border-amber-200';
   return 'bg-red-50 text-red-700 border-red-200';
+}
+
+/**
+ * Цвет полосы надёжности — те же пороги, что у плашки: шкала и число не должны
+ * расходиться в оценке. Сам расчёт надёжности живёт на бэкенде и не трогается.
+ */
+function reliabilityBarCls(score: number): string {
+  if (score >= 80) return 'bg-green-600';
+  if (score >= 50) return 'bg-amber-500';
+  return 'bg-red-600';
 }
 
 function slaLabel(s: SupplierRow): string | null {
@@ -1203,6 +1217,74 @@ export default function ContractorsPage() {
   );
 }
 
+/**
+ * Модальное окно по центру экрана.
+ *
+ * Было выдвижной панелью шириной 384 px у правого края: карточка подрядчика
+ * туда не помещалась — маршруты, четырнадцать видов транспорта и офисы
+ * вставали одним столбцом, и до «Сохранить» приходилось прокручивать дважды.
+ * По центру и шире это один экран, а шапка и кнопка сохранения не уезжают
+ * вместе с содержимым.
+ */
+function CenteredModal({
+  title,
+  badge,
+  width = 'max-w-2xl',
+  footer,
+  onClose,
+  children,
+}: {
+  title: string;
+  badge?: React.ReactNode;
+  width?: string;
+  footer?: React.ReactNode;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  // Esc закрывает: окно перекрывает экран целиком, и путь мышью до крестика в
+  // углу — лишняя работа там, где клавиша уже под рукой.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className={cn(
+          'flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl',
+          width,
+        )}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 border-b bg-card px-6 py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-base font-semibold">{title}</h2>
+            {badge}
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Закрыть"
+            className="text-muted-foreground hover:text-foreground shrink-0"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">{children}</div>
+
+        {footer && <div className="border-t bg-card px-6 py-3.5">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
 function CreateSupplierPanel({
   countries,
   onClose,
@@ -1278,25 +1360,10 @@ function CreateSupplierPanel({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/30 flex justify-end"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm h-full bg-background shadow-xl p-5 overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-semibold text-sm">Новый подрядчик</h2>
-          <button
-            onClick={onClose}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div className="space-y-3">
+    <CenteredModal title="Новый подрядчик" width="max-w-3xl" onClose={onClose}>
+      <div className="space-y-5">
+        {/* Кто это и где сидит. */}
+        <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Название *</Label>
             <Input
@@ -1306,6 +1373,34 @@ function CreateSupplierPanel({
             />
           </div>
 
+          <div className="space-y-1.5">
+            <Label>Страна</Label>
+            <Input
+              value={form.country ?? ''}
+              onChange={(e) => set({ country: e.target.value })}
+              placeholder="Казахстан"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>ИНН</Label>
+            <Input
+              value={form.inn ?? ''}
+              onChange={(e) => set({ inn: e.target.value })}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Код компании</Label>
+            <Input
+              value={form.code ?? ''}
+              onChange={(e) => set({ code: e.target.value })}
+            />
+          </div>
+        </div>
+
+        {/* Как с ним связываться. */}
+        <div className="pt-4 border-t grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Канал связи</Label>
             <ChannelSelect
@@ -1326,53 +1421,6 @@ function CreateSupplierPanel({
             />
             <p className="text-xs text-muted-foreground">
               Запросы, напоминания и уведомления будут уходить на этом языке.
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Маршруты</Label>
-            <RouteEditor
-              ref={routes}
-              value={directions}
-              onChange={setDirections}
-              countries={countries}
-            />
-            <p className="text-xs text-muted-foreground">
-              Страна отправления → страна назначения. По ним запрос подбирает
-              подрядчиков. Направление учитывается: если возит и обратно —
-              отметьте «и обратно».
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Типы перевозки</Label>
-            <TogglePicker options={MODES} value={modes} onChange={setModes} />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Виды транспорта</Label>
-            <GroupedTogglePicker
-              groups={VEHICLE_GROUP_OPTIONS}
-              value={vehicleTypes}
-              onChange={setVehicleTypes}
-            />
-            <p className="text-xs text-muted-foreground">
-              Кузова, контейнеры, сборный груз. По ним запрос отбирает
-              подрядчиков под нужный транспорт. Пусто — подрядчик остаётся в
-              списке, просто не отфильтруется.
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Офисы</Label>
-            <TogglePicker
-              options={offices.map((o) => ({ value: o.id, label: o.name }))}
-              value={officeIds}
-              onChange={setOfficeIds}
-            />
-            <p className="text-xs text-muted-foreground">
-              Метка и фильтр: подрядчик остаётся виден всем, но его можно
-              отобрать по офису. Офисов можно выбрать несколько.
             </p>
           </div>
 
@@ -1400,74 +1448,435 @@ function CreateSupplierPanel({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <Label>Телефон</Label>
+            <Input
+              value={form.phone ?? ''}
+              onChange={(e) => set({ phone: e.target.value })}
+              placeholder="+7…"
+            />
+          </div>
+
+          {/* Контакты занимают всю ширину: в них две колонки своих. */}
+          <div className="sm:col-span-2">
+            <ContactsEditor
+              value={form.contacts ?? []}
+              onChange={(contacts) => set({ contacts })}
+            />
+          </div>
+        </div>
+
+        {/* Чем и куда возит — широкие поля, им нужна вся ширина окна. */}
+        <div className="pt-4 border-t space-y-4">
+          <div className="space-y-1.5">
+            <Label>Маршруты</Label>
+            <RouteEditor
+              ref={routes}
+              value={directions}
+              onChange={setDirections}
+              countries={countries}
+            />
+            <p className="text-xs text-muted-foreground">
+              Страна отправления → страна назначения. По ним запрос подбирает
+              подрядчиков. Направление учитывается: если возит и обратно —
+              отметьте «и обратно».
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label>Страна</Label>
-              <Input
-                value={form.country ?? ''}
-                onChange={(e) => set({ country: e.target.value })}
-                placeholder="Казахстан"
-              />
+              <Label>Типы перевозки</Label>
+              <TogglePicker options={MODES} value={modes} onChange={setModes} />
             </div>
+
             <div className="space-y-1.5">
-              <Label>Телефон</Label>
-              <Input
-                value={form.phone ?? ''}
-                onChange={(e) => set({ phone: e.target.value })}
-                placeholder="+7…"
+              <Label>Офисы</Label>
+              <TogglePicker
+                options={offices.map((o) => ({ value: o.id, label: o.name }))}
+                value={officeIds}
+                onChange={setOfficeIds}
               />
-            </div>
-            {/* Контакты занимают всю ширину: в них две колонки своих. */}
-            <div className="col-span-2">
-              <ContactsEditor
-                value={form.contacts ?? []}
-                onChange={(contacts) => set({ contacts })}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>ИНН</Label>
-              <Input
-                value={form.inn ?? ''}
-                onChange={(e) => set({ inn: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1.5 col-span-2">
-              <Label>Код компании</Label>
-              <Input
-                value={form.code ?? ''}
-                onChange={(e) => set({ code: e.target.value })}
-              />
+              <p className="text-xs text-muted-foreground">
+                Метка и фильтр: подрядчик остаётся виден всем, но его можно
+                отобрать по офису. Офисов можно выбрать несколько.
+              </p>
             </div>
           </div>
 
-          {error && <div className="text-xs text-red-600">{error}</div>}
-
-          {duplicates && (
-            <DuplicateWarning
-              duplicates={duplicates}
-              busy={saving}
-              onConfirm={() => save(true)}
-              onCancel={() => setDuplicates(null)}
+          <div className="space-y-1.5">
+            <Label>Виды транспорта</Label>
+            <GroupedTogglePicker
+              groups={VEHICLE_GROUP_OPTIONS}
+              value={vehicleTypes}
+              onChange={setVehicleTypes}
             />
-          )}
-
-          {!duplicates && (
-            <button
-              onClick={() => save(false)}
-              disabled={!form.name.trim() || saving}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-40 transition-colors"
-            >
-              {saving ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : (
-                <Plus size={15} />
-              )}{' '}
-              Создать подрядчика
-            </button>
-          )}
+            <p className="text-xs text-muted-foreground">
+              Кузова, контейнеры, сборный груз. По ним запрос отбирает
+              подрядчиков под нужный транспорт. Пусто — подрядчик остаётся в
+              списке, просто не отфильтруется.
+            </p>
+          </div>
         </div>
+
+        {error && <div className="text-xs text-red-600">{error}</div>}
+
+        {duplicates && (
+          <DuplicateWarning
+            duplicates={duplicates}
+            busy={saving}
+            onConfirm={() => save(true)}
+            onCancel={() => setDuplicates(null)}
+          />
+        )}
+
+        {!duplicates && (
+          <button
+            onClick={() => save(false)}
+            disabled={!form.name.trim() || saving}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-40 transition-colors"
+          >
+            {saving ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Plus size={15} />
+            )}{' '}
+            Создать подрядчика
+          </button>
+        )}
+      </div>
+    </CenteredModal>
+  );
+}
+
+/**
+ * Раздел карточки подрядчика: белая плита с заголовком на светлой подложке
+ * окна. Раньше всё содержимое шло сплошным столбцом с тонкими разделителями, и
+ * глазу не за что было зацепиться — где кончается связь и начинается география,
+ * читалось только по подписям полей.
+ */
+function Section({
+  title,
+  icon,
+  hint,
+  children,
+}: {
+  title: string;
+  icon?: React.ReactNode;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="mb-4">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          {icon}
+          {title}
+        </h3>
+        {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Офисы подрядчика: поиск, выбранные отдельно, остальные списком с прокруткой.
+ *
+ * Плоский ряд чипов по всему справочнику занимал пол-окна, а чтобы снять один
+ * офис, логист глазами искал его среди всех. Названия офисов здесь только
+ * читаются: справочник ведётся в другом месте, и править его отсюда нельзя.
+ */
+function OfficePicker({
+  offices,
+  value,
+  onChange,
+}: {
+  offices: SupplierOffice[];
+  value: string[];
+  onChange: (v: string[]) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const selected = offices.filter((o) => value.includes(o.id));
+  const list = offices.filter((o) => !q || o.name.toLowerCase().includes(q));
+  const toggle = (id: string) =>
+    onChange(
+      value.includes(id) ? value.filter((v) => v !== id) : [...value, id],
+    );
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">
+          {value.length > 0 ? `Выбрано: ${value.length}` : 'Офис не выбран'}
+        </span>
+        {value.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            className="text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            снять все
+          </button>
+        )}
+      </div>
+
+      {selected.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {selected.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => toggle(o.id)}
+              title={`Убрать ${o.name}`}
+              className="inline-flex items-center gap-1 rounded-lg border border-primary bg-primary px-2 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              {o.name}
+              <X size={11} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="relative">
+        <Search
+          size={13}
+          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Поиск офиса"
+          className="h-10 pl-7"
+        />
+      </div>
+
+      <div className="max-h-48 overflow-y-auto rounded-lg border border-border divide-y">
+        {list.length === 0 && (
+          <p className="px-2.5 py-2 text-xs text-muted-foreground">
+            {offices.length === 0
+              ? 'Справочник офисов не загрузился — выбор сохранится как есть.'
+              : 'Ничего не найдено.'}
+          </p>
+        )}
+        {list.map((o) => {
+          const on = value.includes(o.id);
+          return (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => toggle(o.id)}
+              className={cn(
+                'flex w-full items-center gap-2 px-2.5 py-2 text-left text-sm transition-colors',
+                on ? 'bg-primary/5' : 'hover:bg-muted/50',
+              )}
+            >
+              <span
+                className={cn(
+                  'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                  on
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border',
+                )}
+              >
+                {on && <Check size={11} />}
+              </span>
+              <span className="truncate">{o.name}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
+  );
+}
+
+/**
+ * Виды транспорта по категориям со сворачиванием. Значения и их написание те
+ * же, что в запросе ставок (VEHICLE_GROUPS_ALL) — иначе отбор подрядчика под
+ * контейнерный запрос перестанет его находить.
+ *
+ * Открыты сразу те категории, где у подрядчика что-то отмечено: четырнадцать
+ * кузовов, контейнеров и сборного одним полотном читаются как свалка, а
+ * свёрнутые наглухо прячут то, что уже выбрано.
+ */
+function VehicleAccordion({
+  groups,
+  value,
+  onChange,
+}: {
+  groups: { label: string; options: { value: string; label: string }[] }[];
+  value: string[];
+  onChange: (v: string[]) => void;
+}) {
+  const [open, setOpen] = useState<string[]>(() => {
+    const withPicked = groups
+      .filter((g) => g.options.some((o) => value.includes(o.value)))
+      .map((g) => g.label);
+    return withPicked.length > 0
+      ? withPicked
+      : groups.slice(0, 1).map((g) => g.label);
+  });
+
+  const toggleGroup = (label: string) =>
+    setOpen((prev) =>
+      prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label],
+    );
+
+  return (
+    <div className="space-y-2">
+      {groups.map((g) => {
+        const picked = g.options.filter((o) => value.includes(o.value)).length;
+        const isOpen = open.includes(g.label);
+        return (
+          <div key={g.label} className="rounded-lg border border-border">
+            <button
+              type="button"
+              onClick={() => toggleGroup(g.label)}
+              aria-expanded={isOpen}
+              className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/40"
+            >
+              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                {g.label}
+              </span>
+              <span className="flex items-center gap-2">
+                {picked > 0 && (
+                  <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                    {picked}
+                  </span>
+                )}
+                <ChevronDown
+                  size={14}
+                  className={cn(
+                    'text-muted-foreground transition-transform',
+                    isOpen && 'rotate-180',
+                  )}
+                />
+              </span>
+            </button>
+            {isOpen && (
+              <div className="border-t border-border px-3 py-2.5">
+                <TogglePicker
+                  options={g.options}
+                  value={value}
+                  onChange={onChange}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Надёжность подрядчика. Цифры и саму оценку считает бэкенд — здесь только показ.
+ *
+ * Когда истории мало, оценка приходит пустой (null), и полосы нет вовсе:
+ * пустая шкала читалась бы как «ноль». По той же причине рядом со шкалой всегда
+ * стоит, на скольких приглашениях она построена: 100 из 100 по двум
+ * приглашениям — не проверенная репутация, и выглядеть ею не должно.
+ */
+function ReliabilityCard({ card }: { card: SupplierScorecard }) {
+  const stats: {
+    label: string;
+    value: string;
+    danger?: boolean;
+    icon?: React.ReactNode;
+  }[] = [
+    { label: 'Приглашений', value: String(card.invites) },
+    { label: 'Ответов', value: String(card.replies) },
+    { label: 'Перевозок', value: String(card.wins) },
+  ];
+  if (card.breaks > 0)
+    stats.push({
+      label: 'Срывов после выбора',
+      value: String(card.breaks),
+      danger: true,
+    });
+  if (card.responseRate != null)
+    stats.push({
+      label: 'Отвечает',
+      value: `${Math.round(card.responseRate)}%`,
+    });
+  if (card.avgResponseMin != null)
+    stats.push({
+      label: 'Среднее время ответа',
+      icon: <Clock size={10} />,
+      value:
+        card.avgResponseMin < 60
+          ? `~${card.avgResponseMin} мин`
+          : `~${Math.round(card.avgResponseMin / 60)} ч`,
+    });
+
+  return (
+    <Section
+      title="Надёжность"
+      icon={<ShieldCheck size={14} className="text-primary" />}
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {card.reliability != null ? (
+            <span
+              className={cn(
+                'rounded-lg border px-2.5 py-1 text-sm font-semibold',
+                reliabilityCls(card.reliability),
+              )}
+            >
+              {card.reliability} / 100
+            </span>
+          ) : (
+            <span className="rounded-lg border border-border bg-muted px-2.5 py-1 text-sm font-medium text-muted-foreground">
+              оценки пока нет
+            </span>
+          )}
+          <div className="min-w-[12rem] flex-1">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              {card.reliability != null && (
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all',
+                    reliabilityBarCls(card.reliability),
+                  )}
+                  style={{
+                    width: `${Math.min(100, Math.max(0, card.reliability))}%`,
+                  }}
+                />
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {card.invites > 0
+                ? `по ${card.invites} ${card.invites % 10 === 1 && card.invites % 100 !== 11 ? 'приглашению' : 'приглашениям'}`
+                : 'приглашений ещё не было'}
+            </p>
+          </div>
+        </div>
+
+        <p className="text-xs text-muted-foreground">{card.note}</p>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          {stats.map((s) => (
+            <div
+              key={s.label}
+              className="rounded-lg border border-border bg-background px-2.5 py-2"
+            >
+              <div
+                className={cn(
+                  'text-base font-semibold',
+                  s.danger && 'text-red-600',
+                )}
+              >
+                {s.value}
+              </div>
+              <div className="flex items-center gap-1 text-[11px] leading-tight text-muted-foreground">
+                {s.icon}
+                {s.label}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Section>
   );
 }
 
@@ -1609,308 +2018,347 @@ function BindPanel({
     }
   };
 
+  /** Подпись свёрнутого выбора аккаунта — чтобы не разворачивать ради проверки. */
+  const accountLabel =
+    accounts.find((a) => a.id === accountId)?.label ?? 'авто-выбор';
+
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/30 flex justify-end"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm h-full bg-background shadow-xl p-5 overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-semibold text-sm">{supplier.name}</h2>
-          <button
-            onClick={onClose}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            ✕
-          </button>
+    <CenteredModal
+      title={supplier.name}
+      width="max-w-[1140px]"
+      onClose={onClose}
+      badge={
+        <div className="flex shrink-0 items-center gap-1.5">
+          {country.trim() && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              <Globe size={10} /> {country.trim()}
+            </span>
+          )}
+          {supplier.archived ? (
+            <span className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              скрыт из работы
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-md border border-green-200 bg-green-50 px-1.5 py-0.5 text-[11px] font-medium text-green-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-green-600" /> в
+              работе
+            </span>
+          )}
         </div>
-
-        <div className="space-y-1.5 mb-4">
-          <Label>Страна</Label>
-          <Input
-            list="countries-datalist"
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            placeholder="Казахстан"
-          />
-          <p className="text-xs text-muted-foreground">
-            Где сидит сам подрядчик. На подбор по маршрутам не влияет.
-          </p>
-        </div>
-
-        {/* Надёжность и история — то, на что смотрят, решая, звать ли подрядчика. */}
-        {supplier.scorecard && (
-          <div className="mb-4 rounded-lg border p-3 text-xs space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <ShieldCheck size={11} /> Надёжность
-              </span>
-              {supplier.scorecard.reliability != null ? (
-                <span
-                  className={cn(
-                    'px-1.5 py-0.5 rounded text-[11px] font-medium border',
-                    reliabilityCls(supplier.scorecard.reliability),
-                  )}
-                >
-                  {supplier.scorecard.reliability} / 100
-                </span>
-              ) : (
-                <span className="px-1.5 py-0.5 rounded text-[11px] bg-muted text-muted-foreground border">
-                  не проверен
-                </span>
-              )}
-            </div>
-            <p className="text-muted-foreground">{supplier.scorecard.note}</p>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1 border-t">
-              <span className="text-muted-foreground">Приглашений</span>
-              <span className="text-right">{supplier.scorecard.invites}</span>
-              <span className="text-muted-foreground">Ответов</span>
-              <span className="text-right">{supplier.scorecard.replies}</span>
-              <span className="text-muted-foreground">Перевозок</span>
-              <span className="text-right">{supplier.scorecard.wins}</span>
-              {supplier.scorecard.breaks > 0 && (
-                <>
-                  <span className="text-red-600">Срывов после выбора</span>
-                  <span className="text-right text-red-600 font-medium">
-                    {supplier.scorecard.breaks}
-                  </span>
-                </>
-              )}
-              {supplier.scorecard.responseRate != null && (
-                <>
-                  <span className="text-muted-foreground">Отвечает</span>
-                  <span className="text-right">
-                    {Math.round(supplier.scorecard.responseRate)}%
-                  </span>
-                </>
-              )}
-              {supplier.scorecard.avgResponseMin != null && (
-                <>
-                  <span className="text-muted-foreground flex items-center gap-1">
-                    <Clock size={10} /> Среднее время
-                  </span>
-                  <span className="text-right">
-                    {supplier.scorecard.avgResponseMin < 60
-                      ? `~${supplier.scorecard.avgResponseMin} мин`
-                      : `~${Math.round(supplier.scorecard.avgResponseMin / 60)} ч`}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label>Канал связи</Label>
-            <ChannelSelect value={channel} onChange={setChannel} />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Язык общения</Label>
-            <LangSelect value={language} onChange={setLanguage} />
-            <p className="text-xs text-muted-foreground">
-              Запросы и уведомления уходят на этом языке.
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Маршруты</Label>
-            <RouteEditor
-              ref={routes}
-              value={directions}
-              onChange={setDirections}
-              countries={countries}
-            />
-            <p className="text-xs text-muted-foreground">
-              Страна отправления → страна назначения. Направление учитывается:
-              если возит и обратно — отметьте «и обратно».
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Типы перевозки</Label>
-            <TogglePicker options={MODES} value={modes} onChange={setModes} />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Виды транспорта</Label>
-            <GroupedTogglePicker
-              groups={VEHICLE_GROUP_OPTIONS}
-              value={vehicleTypes}
-              onChange={setVehicleTypes}
-            />
-            <p className="text-xs text-muted-foreground">
-              Кузова, контейнеры, сборный груз. По ним запрос отбирает
-              подрядчиков под нужный транспорт. Пусто — подрядчик остаётся в
-              списке, просто не отфильтруется.
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Офисы</Label>
-            <TogglePicker
-              options={offices.map((o) => ({ value: o.id, label: o.name }))}
-              value={officeIds}
-              onChange={setOfficeIds}
-            />
-            <p className="text-xs text-muted-foreground">
-              Метка и фильтр: подрядчик остаётся виден всем, но его можно
-              отобрать по офису. Офисов можно выбрать несколько.
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Telegram @username</Label>
-            <Input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="@contractor"
-            />
-            <p className="text-xs text-muted-foreground">
-              Нужно для первого контакта. Дальше система запомнит подрядчика по
-              его ID.
-            </p>
-          </div>
-
-          <ContactsEditor value={contacts} onChange={setContacts} />
-
-          <div className="space-y-1.5">
-            <Label>Телефон</Label>
-            <Input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+998 90 123-45-67"
-            />
-            <p className="text-xs text-muted-foreground">
-              По номеру Telegram находит подрядчика и отдаёт @username — без
-              него нельзя написать тому, у кого есть только числовой ID.
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Аккаунт рассылки Telegram (необязательно)</Label>
-            <select
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="w-full h-8 rounded-md border border-border bg-background px-2 text-sm outline-none"
-            >
-              <option value="">Авто-выбор</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} ({a.phone})
-                </option>
-              ))}
-            </select>
-          </div>
-
+      }
+      footer={
+        <div className="space-y-2">
           {error && <div className="text-xs text-red-600">{error}</div>}
-
-          {duplicates && (
+          {duplicates ? (
             <DuplicateWarning
               duplicates={duplicates}
               busy={saving}
               onConfirm={() => save(true)}
               onCancel={() => setDuplicates(null)}
             />
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <p className="hidden text-xs text-muted-foreground sm:block">
+                Правки вступают в силу только после сохранения.
+              </p>
+              <button
+                onClick={() => save(false)}
+                disabled={saving}
+                className="flex items-center justify-center gap-2 rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40 max-sm:w-full"
+              >
+                {saving ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Check size={15} />
+                )}{' '}
+                Сохранить изменения
+              </button>
+            </div>
           )}
-
-          {!duplicates && (
-            <button
-              onClick={() => save(false)}
-              disabled={saving}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-40 transition-colors"
-            >
-              {saving ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : (
-                <Check size={15} />
-              )}{' '}
-              Сохранить
-            </button>
-          )}
-
-          {/*
-            Скрыть из работы — обратимое действие, поэтому без подтверждения:
-            подрядчик пропадает из подбора и перестаёт получать сообщения, но
-            переписка, приглашения и ставки остаются на месте.
-          */}
-          <div className="pt-3 mt-1 border-t">
-            <button
-              type="button"
-              disabled={archiving}
-              onClick={async () => {
-                setArchiving(true);
-                try {
-                  const next = !supplier.archived;
-                  await tenderApi.suppliers.setArchived(supplier.id, next);
-                  onSaved({ id: supplier.id, archived: next });
-                } catch (e) {
-                  setError((e as Error).message);
-                } finally {
-                  setArchiving(false);
-                }
-              }}
-              className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1.5 disabled:opacity-40"
-            >
-              {archiving ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : (
-                <EyeOff size={13} />
-              )}
-              {supplier.archived ? 'Вернуть в работу' : 'Скрыть из работы'}
-            </button>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {supplier.archived
-                ? 'Сейчас скрыт: не виден в подборе и не получает сообщений.'
-                : 'Пропадёт из подбора и перестанет получать сообщения. Переписка и ставки останутся.'}
-            </p>
-          </div>
-
-          <div className="pt-3 mt-1 border-t">
-            {confirmDelete ? (
-              <div className="space-y-2">
+        </div>
+      }
+    >
+      {/*
+        Разделы идут в том порядке, в каком карточку читают: сперва как писать,
+        потом стоит ли звать, потом что и куда возит. Шапка и «Сохранить
+        изменения» закреплены, прокручивается только середина.
+      */}
+      <div className="space-y-6">
+        <Section
+          title="Связь с подрядчиком"
+          icon={<Send size={14} className="text-primary" />}
+        >
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>Канал связи</Label>
+                <ChannelSelect value={channel} onChange={setChannel} />
                 <p className="text-xs text-muted-foreground">
-                  Удалить «{supplier.name}» безвозвратно? Вместе с ним пропадут
-                  его ставки и ответы в прошлых запросах — и его вклад в
-                  статистику цен по маршрутам.
+                  Куда уходят запросы: в Telegram, на почту или сразу оба.
                 </p>
-                <div className="flex gap-2">
-                  <button
-                    onClick={remove}
-                    disabled={deleting}
-                    className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-red-600 text-white text-sm font-medium hover:bg-red-700 disabled:opacity-40 transition-colors"
-                  >
-                    {deleting ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <Trash2 size={14} />
-                    )}{' '}
-                    Удалить
-                  </button>
-                  <button
-                    onClick={() => setConfirmDelete(false)}
-                    disabled={deleting}
-                    className="px-3 py-2 rounded-lg border text-sm hover:bg-muted transition-colors"
-                  >
-                    Отмена
-                  </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Язык общения</Label>
+                <LangSelect value={language} onChange={setLanguage} />
+                <p className="text-xs text-muted-foreground">
+                  Запросы и уведомления уходят на этом языке.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>Telegram @username</Label>
+                  <Input
+                    className="h-10"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="@contractor"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Нужно для первого контакта. Дальше система запомнит
+                    подрядчика по его ID.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Телефон</Label>
+                  <Input
+                    className="h-10"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+998 90 123-45-67"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    По номеру Telegram находит подрядчика и отдаёт @username —
+                    без него нельзя написать тому, у кого есть только числовой
+                    ID.
+                  </p>
                 </div>
               </div>
-            ) : (
-              <button
-                onClick={() => setConfirmDelete(true)}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-red-200 text-red-600 text-sm hover:bg-red-50 transition-colors"
-              >
-                <Trash2 size={14} /> Удалить подрядчика
-              </button>
-            )}
+            </div>
+
+            <div className="space-y-4">
+              <ContactsEditor value={contacts} onChange={setContacts} />
+
+              {/*
+                Аккаунт рассылки — наша внутренняя кухня, а не свойство
+                подрядчика: в свёрнутом виде он не отвлекает, но подпись
+                показывает выбранное, чтобы разворачивать ради проверки.
+              */}
+              <details className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+                <summary className="cursor-pointer select-none text-xs text-muted-foreground">
+                  Аккаунт рассылки Telegram — {accountLabel}
+                </summary>
+                <div className="space-y-1.5 pt-2.5">
+                  <select
+                    value={accountId}
+                    onChange={(e) => setAccountId(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-border bg-background px-2 text-sm outline-none"
+                  >
+                    <option value="">Авто-выбор</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label} ({a.phone})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    С какого нашего аккаунта писать. Авто-выбор распределяет
+                    подрядчиков между аккаунтами сам.
+                  </p>
+                </div>
+              </details>
+            </div>
           </div>
+        </Section>
+
+        {supplier.scorecard && <ReliabilityCard card={supplier.scorecard} />}
+
+        <Section
+          title="География и маршруты"
+          icon={<Globe size={14} className="text-primary" />}
+        >
+          <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+            <div className="space-y-1.5">
+              <Label>Страна подрядчика</Label>
+              <Input
+                className="h-10"
+                list="countries-datalist"
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                placeholder="Казахстан"
+              />
+              <p className="text-xs text-muted-foreground">
+                Где сидит сам подрядчик. На подбор по маршрутам не влияет.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Маршруты</Label>
+              <RouteEditor
+                ref={routes}
+                value={directions}
+                onChange={setDirections}
+                countries={countries}
+              />
+              <p className="text-xs text-muted-foreground">
+                Страна отправления → страна назначения. Направление учитывается:
+                если возит и обратно — отметьте «и обратно». Записи старого
+                формата помечены и сами не удаляются — замените их парой стран.
+              </p>
+            </div>
+          </div>
+        </Section>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Section
+            title="Что возит"
+            icon={<Truck size={14} className="text-primary" />}
+          >
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>Типы перевозки</Label>
+                <TogglePicker
+                  options={MODES}
+                  value={modes}
+                  onChange={setModes}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Авто, ж/д, авиа, море — можно отметить несколько.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Виды транспорта</Label>
+                  <span className="text-xs text-muted-foreground">
+                    {vehicleTypes.length > 0
+                      ? `Выбрано: ${vehicleTypes.length}`
+                      : 'Не выбрано'}
+                  </span>
+                </div>
+                <VehicleAccordion
+                  groups={VEHICLE_GROUP_OPTIONS}
+                  value={vehicleTypes}
+                  onChange={setVehicleTypes}
+                />
+                <p className="text-xs text-muted-foreground">
+                  По ним запрос отбирает подрядчиков под нужный транспорт. Пусто
+                  — подрядчик остаётся в списке, просто не отфильтруется.
+                </p>
+              </div>
+            </div>
+          </Section>
+
+          <Section
+            title="Офисы"
+            icon={<Building2 size={14} className="text-primary" />}
+            hint="Метка и фильтр: подрядчик остаётся виден всем, но его можно отобрать по офису."
+          >
+            <OfficePicker
+              offices={offices}
+              value={officeIds}
+              onChange={setOfficeIds}
+            />
+          </Section>
         </div>
+
+        {/* Опасная зона: убрать из работы и стереть насовсем. */}
+        <section className="rounded-xl border border-red-200 bg-red-50/40 p-4 sm:p-5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-red-700">
+            <AlertTriangle size={14} /> Управление статусом
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Скрытие обратимо, удаление — нет.
+          </p>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {/*
+              Скрыть из работы — обратимое действие, поэтому без подтверждения:
+              подрядчик пропадает из подбора и перестаёт получать сообщения, но
+              переписка, приглашения и ставки остаются на месте.
+            */}
+            <div className="rounded-lg border border-border bg-card p-3">
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={async () => {
+                  setArchiving(true);
+                  try {
+                    const next = !supplier.archived;
+                    await tenderApi.suppliers.setArchived(supplier.id, next);
+                    onSaved({ id: supplier.id, archived: next });
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setArchiving(false);
+                  }
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm transition-colors hover:bg-muted disabled:opacity-40"
+              >
+                {archiving ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <EyeOff size={14} />
+                )}
+                {supplier.archived ? 'Вернуть в работу' : 'Скрыть из работы'}
+              </button>
+              <p className="mt-2 text-xs text-muted-foreground">
+                {supplier.archived
+                  ? 'Сейчас скрыт: не виден в подборе и не получает сообщений.'
+                  : 'Пропадёт из подбора и перестанет получать сообщения. Переписка и ставки останутся.'}
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-red-200 bg-card p-3">
+              {confirmDelete ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    Удалить «{supplier.name}» безвозвратно? Вместе с ним
+                    пропадут его ставки и ответы в прошлых запросах — и его
+                    вклад в статистику цен по маршрутам.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={remove}
+                      disabled={deleting}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-40"
+                    >
+                      {deleting ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={14} />
+                      )}{' '}
+                      Удалить
+                    </button>
+                    <button
+                      onClick={() => setConfirmDelete(false)}
+                      disabled={deleting}
+                      className="rounded-lg border border-border px-3 py-2 text-sm transition-colors hover:bg-muted"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <button
+                    onClick={() => setConfirmDelete(true)}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-sm text-red-600 transition-colors hover:bg-red-50"
+                  >
+                    <Trash2 size={14} /> Удалить подрядчика
+                  </button>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Спросим подтверждение: вместе с карточкой пропадут ставки и
+                    ответы подрядчика.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
       </div>
-    </div>
+    </CenteredModal>
   );
 }
